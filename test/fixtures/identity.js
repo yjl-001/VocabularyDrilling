@@ -1,5 +1,4 @@
 // Synthetic draft only. No real media, verified book claims or editorial approval.
-const { senses } = require('../../content/deck')
 const { tokenize } = require('../../lib/feed')
 
 function sampleLookups(sentence) {
@@ -11,7 +10,9 @@ function sampleLookups(sentence) {
   })
 }
 
-const durable = senses.find(sense => sense.id === 'durable')
+// Freeze the two original sentences independently of the live deck.
+const boots = 'The durable boots lasted through many winters.'
+const bag = 'A durable bag can carry heavy books for years.'
 
 /** @type {import('../../lib/contentIdentity').ContentPackage} */
 const content = {
@@ -48,12 +49,12 @@ const content = {
   ],
   examples: [
     {
-      id: 'e1', contextId: 'c1', text: durable.examples[0], sourceId: 'sample',
-      target: { formId: 'f1', start: 4, end: 11 }, lookups: sampleLookups(durable.examples[0])
+      id: 'e1', contextId: 'c1', text: boots, sourceId: 'sample',
+      target: { formId: 'f1', start: 4, end: 11 }, lookups: sampleLookups(boots)
     },
     {
-      id: 'e2', contextId: 'c2', text: durable.examples[1], sourceId: 'sample',
-      target: { formId: 'f1', start: 2, end: 9 }, lookups: sampleLookups(durable.examples[1])
+      id: 'e2', contextId: 'c2', text: bag, sourceId: 'sample',
+      target: { formId: 'f1', start: 2, end: 9 }, lookups: sampleLookups(bag)
     },
     {
       id: 'e3', contextId: 'c3', text: 'Blue is a color.', sourceId: 'draft',
@@ -82,7 +83,7 @@ const content = {
       question: {
         correctOptionId: 'o1',
         options: [
-          { id: 'o1', label: 'color', gloss: 'Something like red or green.' },
+          { id: 'o1', label: 'color', senseId: 's2', gloss: 'Something like red or green.' },
           { id: 'o2', label: 'month', gloss: 'One of twelve parts of a year.' },
           { id: 'o3', label: 'fruit', gloss: 'Food like an apple.' },
           { id: 'o4', label: 'number', gloss: 'Something used to count.' }
@@ -104,8 +105,8 @@ const content = {
 
 /** @type {import('../../lib/contentIdentity').LegacyMapping[]} */
 const legacyMappings = [
-  { contentVersion: 'sample-2026-10-11-v1', cardId: 'durable-1', senseId: 's1', exampleId: 'e1' },
-  { contentVersion: 'sample-2026-10-11-v1', cardId: 'durable-2', senseId: 's1', exampleId: 'e2' }
+  { contentVersion: 'sample-2026-10-11-v1', cardId: 'durable-1', legacyKind: 'zhDefinition', senseId: 's1', exampleId: 'e1' },
+  { contentVersion: 'sample-2026-10-11-v1', cardId: 'durable-2', legacyKind: 'enSynonym', senseId: 's1', exampleId: 'e2' }
 ]
 
 module.exports = { content, legacyMappings }
