@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>任务依赖图 · EnglishNativer</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="dist/snapshot.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <button id="menu" class="square" title="项目筛选" data-icon="menu"></button>
+    <svg class="logo" viewBox="0 0 34 34" aria-hidden="true">
+      <path d="M7 17h6c8 0 1-10 12-10m-12 10c8 0 1 10 12 10m-10-10h9" fill="none" stroke="currentColor" stroke-width="2.4"/>
+      <g fill="currentColor"><rect x="1" y="13" width="8" height="8" rx="2"/><circle cx="27" cy="7" r="3.5"/><circle cx="27" cy="17" r="3.5"/><circle cx="27" cy="27" r="3.5"/></g>
+    </svg>
+    <strong>EnglishNativer</strong><span class="slash">/</span><h1>任务依赖图</h1>
+    <span class="branch" title="PR 合并目标" data-icon="branch">main</span>
+    <div class="spacer"></div>
+    <button id="sync" title="查看数据来源和清单差异"></button>
+    <button id="refresh" data-icon="refresh">刷新数据</button>
+  </header>
+  <aside id="sidebar">
+    <section id="progress"></section>
+    <section><h2>任务状态</h2><div id="statuses"></div></section>
+    <section><h2>项目模块</h2><div id="groups"></div></section>
+    <div class="spacer"></div>
+    <button id="sources"></button>
+  </aside>
+  <main>
+    <div id="viewport" tabindex="0" aria-label="任务依赖图，拖动平移，滚轮缩放，点击任务查看依赖">
+      <div id="world"><svg id="edges" width="1" height="1"></svg><div id="nodes"></div></div>
+    </div>
+    <div class="toolbar">
+      <label id="find"><span data-icon="search"></span>
+        <input type="search" id="search" placeholder="搜索任务编号或名称" aria-label="搜索任务编号或名称" autocomplete="off">
+        <kbd>⌘ K</kbd>
+      </label>
+      <div id="filters"></div>
+      <div class="spacer"></div>
+      <div class="tools panel">
+        <button id="home" data-icon="home" title="回到工作视图">工作视图</button>
+        <button id="fit" data-icon="fit" title="适应全部可见任务">全图</button>
+      </div>
+    </div>
+    <section id="empty" class="panel" hidden></section>
+    <div class="zoom panel" role="group" aria-label="画布工具">
+      <button id="minus" title="缩小" data-icon="minus"></button>
+      <button id="percent" title="恢复 100%"></button>
+      <button id="plus" title="放大" data-icon="plus"></button>
+      <i></i>
+      <button id="arrange" title="重新排列节点" data-icon="arrange"></button>
+      <button id="fullscreen" title="切换全屏" data-icon="fullscreen"></button>
+      <button id="help" title="操作指南" data-icon="help"></button>
+    </div>
+    <div id="summary"></div>
+    <div id="map" class="panel"><svg id="mini" role="img" aria-label="小地图，点击或拖动定位"></svg></div>
+    <div id="inspector" hidden class="panel"></div>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <dialog><div id="modal"></div><button id="dismiss" data-icon="close" class="square" title="关闭"></button></dialog>
+</body>
+</html>
