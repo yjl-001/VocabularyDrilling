@@ -47,6 +47,9 @@ let x = 0
 let y = 0
 let timer
 let previousView
+let returnFilters
+let vertical = false
+let homeRows = 5
 
 function esc(text) {
   return String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -109,7 +112,7 @@ function chip(type, text) {
 
 // Re-layer the visible subgraph. Order siblings near their predecessors,
 // then center short columns so a chain runs through the middle of the board.
-function layout() {
+function layout(overview) {
   positions = new Map()
   const ranks = new Map()
   const layers = []
@@ -126,15 +129,26 @@ function layout() {
     for (let i = 0; i < visible.length; i += height) layers.push(visible.slice(i, i + height))
   }
   columns = viewport.clientWidth < 540 ? 1 : viewport.clientWidth < 810 ? 2 : viewport.clientWidth < 1280 ? 3 : 4
+  // Keep tall later layers outside the initial reading area on short screens.
+  const rowCount = n => Math.max(...layers.slice(0, n).map(layer => layer.length))
+  if (columns > 3 && (rowCount(columns) - 1) * STEP + HEIGHT > viewport.clientHeight - 180) columns = 3
+  homeRows = rowCount(columns)
   const scale = homeScale()
-  pitch = Math.max(290, Math.min(425, (viewport.clientWidth / scale - WIDTH - 110) / Math.max(1, columns - 1)))
+  vertical = overview && small() && layers.length >= 5 && viewport.clientHeight > viewport.clientWidth
+  viewport.classList.toggle('vertical', vertical)
+  pitch = vertical ? 188 : Math.max(290, (viewport.clientWidth / scale - WIDTH - 110) / Math.max(1, columns - 1))
   for (const [index, layer] of layers.entries()) {
     function center(t) {
       const upstream = t.deps.map(id => positions.get(id)).filter(Boolean)
-      return upstream.reduce((sum, p) => sum + p.y, 0) / (upstream.length || 1)
+      return upstream.reduce((sum, p) => sum + (vertical ? p.x : p.y), 0) / (upstream.length || 1)
     }
     layer.sort((a, b) => center(a) - center(b))
-    layer.forEach((t, i) => positions.set(t.id, { x: index * pitch, y: (i - (layer.length - 1) / 2) * STEP }))
+    layer.forEach((t, i) => {
+      const offset = i - (layer.length - 1) / 2
+      positions.set(t.id, vertical
+        ? { x: offset * (WIDTH + 38), y: index * pitch }
+        : { x: index * pitch, y: offset * STEP })
+    })
   }
   links = visible.flatMap(t => t.deps.filter(id => positions.has(id)).map(from => ({ from, to: t.id })))
   extent = bounds(visible)
@@ -150,7 +164,7 @@ function bounds(list) {
 }
 
 function homeScale() {
-  return Math.max(.72, Math.min(1.12, (viewport.clientHeight - 154) / (4 * STEP + HEIGHT)))
+  return Math.max(.72, Math.min(1.12, (viewport.clientHeight - 154) / ((homeRows - 1) * STEP + HEIGHT)))
 }
 
 function frame(box, scale) {
@@ -160,9 +174,17 @@ function frame(box, scale) {
   transform()
 }
 
-function fit() {
+function fit(reflow = true) {
   if (!visible.length) return
-  frame(extent, Math.min(1.05, (viewport.clientWidth - 72) / extent.w, Math.max(120, viewport.clientHeight - 180) / extent.h))
+  if (reflow && !vertical && small()) {
+    layout(true)
+    drawNodes()
+    connections()
+    minimap()
+  }
+  const margin = small() ? 32 : 72
+  const reserved = small() && (statusFilter || groupFilter) ? 210 : 180
+  frame(extent, Math.min(1.05, (viewport.clientWidth - margin) / extent.w, Math.max(120, viewport.clientHeight - reserved) / extent.h))
   $('fit').classList.add('active')
 }
 
@@ -200,6 +222,7 @@ function scaleTo(next, cx = viewport.clientWidth / 2, cy = viewport.clientHeight
 }
 
 function meta(t) {
+  if (t.followUp) return icon('review') + '后续 #' + t.followUp.number + '<span class="' + t.followUp.ci + '">CI ' + ciLabels[t.followUp.ci] + '</span>'
   if (t.pr) return icon('review') + 'PR #' + t.pr.number + '<span class="' + t.pr.ci + '">' +
     (t.pr.ci === 'passed' ? icon('merged') : '') + 'CI ' + ciLabels[t.pr.ci] + '</span>'
   if (!t.deps.length) return icon('branch') + '无前置任务'
@@ -216,7 +239,7 @@ function place(id) {
 function drawNodes() {
   $('nodes').innerHTML = visible.map(t => {
     const ports = (t.deps.some(id => positions.has(id)) ? ' in' : '') + (t.next.some(id => positions.has(id)) ? ' out' : '')
-    return '<button class="node ' + t.status + ports + '" id="' + t.id + '" style="--color:' + states[t.status][1] +
+    return '<button class="node ' + t.status + ports + (t.id.includes('-') ? ' batch' : '') + '" id="' + t.id + '" style="--color:' + states[t.status][1] +
       ';width:' + WIDTH + 'px;height:' + HEIGHT + 'px" title="' + t.id + ' · ' + esc(t.title) + '">' +
       '<span class="row"><b>' + t.id + '</b>' + badge(t.status) + '</span><strong>' + esc(t.title) +
       '</strong><footer>' + meta(t) + '</footer></button>'
@@ -225,23 +248,28 @@ function drawNodes() {
 }
 
 function route(from, to) {
-  const a = positions.get(from)
-  const b = positions.get(to)
-  const sx = a.x + WIDTH + 4
-  const sy = a.y + HEIGHT / 2
+  // Route in rank/cross-rank coordinates, then transpose the SVG on portrait screens.
+  const axis = p => vertical ? { x: p.y, y: p.x } : p
+  const length = vertical ? HEIGHT : WIDTH
+  const breadth = vertical ? WIDTH : HEIGHT
+  const a = axis(positions.get(from))
+  const b = axis(positions.get(to))
+  const sx = a.x + length + 4
+  const sy = a.y + breadth / 2
   const tx = b.x - 6
-  const ty = b.y + HEIGHT / 2
+  const ty = b.y + breadth / 2
   const bend = Math.max(40, (tx - sx) * .47)
   if (b.x - a.x < pitch * 1.5) return 'M' + sx + ',' + sy + ' C' + [sx + bend, sy, tx - bend, ty, tx, ty].join(' ')
   // At each intervening column, route through the nearest free row gap.
   const stops = [{ x: sx, y: sy }]
-  for (let left = a.x + pitch; left < b.x - WIDTH; left += pitch) {
+  for (let left = a.x + pitch; left < b.x - length; left += pitch) {
     let lane = sy + (ty - sy) * (left - a.x) / (b.x - a.x)
-    for (const p of positions.values()) {
-      if (Math.abs(p.x - left) > 1 || lane < p.y - 10 || lane > p.y + HEIGHT + 10) continue
-      lane = p.y + (lane < p.y + HEIGHT / 2 ? -16 : HEIGHT + 16)
+    for (const point of positions.values()) {
+      const p = axis(point)
+      if (Math.abs(p.x - left) > 1 || lane < p.y - 10 || lane > p.y + breadth + 10) continue
+      lane = p.y + (lane < p.y + breadth / 2 ? -16 : breadth + 16)
     }
-    stops.push({ x: left - 12, y: lane }, { x: left + WIDTH + 12, y: lane })
+    stops.push({ x: left - 12, y: lane }, { x: left + length + 12, y: lane })
   }
   stops.push({ x: tx, y: ty })
   return stops.reduce((path, p, index) => {
@@ -262,6 +290,7 @@ function related(id, direction, result = new Set()) {
 }
 
 function connections() {
+  if (!visible.length) return
   const up = selected && tracking !== 'down' ? related(selected, 'deps') : new Set()
   const down = selected && tracking !== 'up' ? related(selected, 'next') : new Set()
   for (const t of visible) {
@@ -277,7 +306,8 @@ function connections() {
       : down.has(to) && (from === selected || down.has(from)) ? 'down' : 'muted'
       : ['merged', 'ready'].includes(state) ? state : 'muted'
     const opacity = mode === 'muted' ? selected ? .13 : .63 : selected ? 1 : mode === 'ready' ? .54 : .85
-    return '<path data-from="' + from + '" data-to="' + to + '" d="' + route(from, to) + '" fill="none" stroke="' + colors[mode] + '" opacity="' + opacity +
+    const transpose = vertical ? 'transform="matrix(0 1 1 0 0 0)" ' : ''
+    return '<path ' + transpose + 'data-from="' + from + '" data-to="' + to + '" d="' + route(from, to) + '" fill="none" stroke="' + colors[mode] + '" opacity="' + opacity +
       '" stroke-width="' + (mode === 'up' || mode === 'down' ? 2.4 : 1.6) + '" marker-end="url(#tip-' + mode + ')"/>'
   })
   $('edges').innerHTML = '<defs>' + markers.join('') + '</defs>' + paths.join('')
@@ -313,26 +343,40 @@ function showDetails() {
     (pr ? '<section><a href="' + ref + pr.number + '" target="_blank" rel="noreferrer">PR #' + pr.number + ' ' +
       (pr.merged ? '已合并' : pr.draft ? '草稿' : '待合并') + icon('link') + '</a><p>CI ' + ciLabels[pr.ci] +
       (reviews[pr.review] ? ' · ' + reviews[pr.review] : '') + '</p></section>' : '') +
+    (t.followUp ? '<p><a href="' + ref + t.followUp.number + '" target="_blank" rel="noreferrer">后续 PR #' +
+      t.followUp.number + icon('link') + '</a> · CI ' + ciLabels[t.followUp.ci] + '</p>' : '') +
     (t.branch ? '<p>' + esc(t.branch) + '<br>' + esc(t.commit) + (t.worktree ? ' · 本地工作区' : '') + '</p>' : '') +
     (t.mismatch ? '<p class="warn">TASK.md 勾选与 PR 合并状态不一致</p>' : '') +
-    '<div class="track">' + track.map(([k, label]) => '<button data-track="' + k + '" class="' +
+    '<div class="track">' + track.map(([k, label]) => '<button data-track="' + k + '" aria-pressed="' + (k === tracking) + '" class="' +
       (k === tracking ? 'active' : '') + '">' + label + '</button>').join('') + '</div>' +
     '<p>绿色为上游，紫色为下游。' + (visible.length < tasks.length ? '画布仅高亮筛选内的任务。' : '') + '</p>' +
     '<section><h2>直接依赖 · 已完成 ' + (t.deps.length - t.waiting.length) + '/' + t.deps.length + '</h2>' +
     neighbors(t.deps) + '</section><section><h2>直接下游 · ' + t.next.length + '</h2>' + neighbors(t.next) + '</section>'
 }
 
-function select(id) {
-  if (id && (!positions.has(id) || $('search').value)) reset()
-  if (id && !selected) previousView = { zoom, x, y }
+function select(id, direction = 'both') {
+  if (id && (!positions.has(id) || $('search').value)) {
+    const filters = { query: $('search').value, statusFilter, groupFilter }
+    reset()
+    returnFilters = filters
+  }
+  if (!id && returnFilters) {
+    $('search').value = returnFilters.query
+    statusFilter = returnFilters.statusFilter
+    groupFilter = returnFilters.groupFilter
+    render()
+    return
+  }
+  if (id && !selected) previousView = { zoom, x, y, mode: document.querySelector('.tools .active')?.id }
   if (!id && selected && previousView) {
     zoom = previousView.zoom
     x = previousView.x
     y = previousView.y
     transform()
+    if (previousView.mode) $(previousView.mode).classList.add('active')
   }
   selected = id
-  tracking = 'both'
+  tracking = direction
   showDetails()
   if (id) {
     inspector.scrollTop = 0
@@ -359,7 +403,8 @@ function select(id) {
   connections()
 }
 
-function render() {
+function render(overview = false) {
+  returnFilters = null
   const q = $('search').value.trim().toLowerCase()
   visible = tasks.filter(t => (!statusFilter || t.status === statusFilter) &&
     (!groupFilter || groupFilter === t.group) && (t.id + ' ' + t.title).toLowerCase().includes(q))
@@ -369,19 +414,25 @@ function render() {
   $('empty').hidden = !!visible.length
   $('summary').hidden = !visible.length
   $('map').hidden = !visible.length
+  document.querySelectorAll('.zoom button:not(#help):not(#fullscreen),#fit').forEach(button => {
+    button.disabled = !visible.length
+  })
   if (!visible.length) {
+    links = []
+    positions = new Map()
     $('nodes').replaceChildren()
     $('edges').replaceChildren()
     $('empty').innerHTML = '没有匹配的任务<br><button id="reset">清除筛选</button>'
     $('reset').onclick = reset
     return
   }
-  layout()
+  const overviewMode = overview === true || !!(q || statusFilter || groupFilter)
+  layout(overviewMode)
   $('summary').textContent = visible.length + ' 个任务 · ' + links.length + ' 条依赖'
   drawNodes()
   connections()
   minimap()
-  if (q || statusFilter || groupFilter) fit()
+  if (overviewMode) fit(false)
   else home()
 }
 
@@ -396,8 +447,16 @@ function load(graph) {
   byId = new Map(tasks.map(t => [t.id, t]))
   for (const task of tasks) task.next = tasks.filter(t => t.deps.includes(task.id)).map(t => t.id)
   const id = selected
-  render()
-  if (id && visible.some(t => t.id === id)) select(id)
+  const filters = returnFilters
+  const direction = tracking
+  const overview = selected ? previousView?.mode === 'fit' : $('fit').classList.contains('active')
+  if (!states[statusFilter]) statusFilter = ''
+  if (!data.groups[groupFilter]) groupFilter = ''
+  render(overview)
+  if (id && visible.some(t => t.id === id)) {
+    select(id, direction)
+    returnFilters = filters
+  }
 }
 
 function dialog(title, text) {
@@ -452,10 +511,10 @@ function bindControls() {
     if (key === 'status') statusFilter = ''
     render()
   }
-  $('search').oninput = render
+  $('search').oninput = () => render()
   $('home').onclick = reset
-  $('fit').onclick = () => { select(null); fit() }
-  $('arrange').onclick = render
+  $('fit').onclick = () => { if (selected) select(null); fit() }
+  $('arrange').onclick = () => render()
   $('minus').onclick = () => scaleTo(zoom / 1.25)
   $('plus').onclick = () => scaleTo(zoom * 1.25)
   $('percent').onclick = () => scaleTo(1)
@@ -471,7 +530,7 @@ function bindControls() {
       toast('浏览器未允许全屏')
     }
   }
-  $('help').onclick = () => dialog('画布操作', '<p>从左向右读图，箭头从前置任务指向依赖它的任务。拖动空白处平移，拖动卡片调整位置。滚轮或双指缩放，点击小地图快速定位。</p><p>点击任务查看上下游，点击空白处或按 Esc 关闭。工作视图清除筛选并回到起点，全图适应当前筛选。</p><p>⌘ / Ctrl + K 搜索，回车打开第一项。焦点在画布上时可用方向键移动，+ / − 缩放。</p>')
+  $('help').onclick = () => dialog('画布操作', '<p>箭头从前置任务指向后续任务，手机竖屏全图从上向下读。拖动空白处平移，拖动卡片调整位置。滚轮或双指缩放，点击小地图快速定位。</p><p>点击任务查看上下游，点击空白处或按 Esc 关闭。工作视图清除筛选并回到起点，全图适应当前筛选。</p><p>⌘ / Ctrl + K 搜索，回车打开第一项。焦点在画布上时可用方向键移动，+ / − 缩放。</p>')
   inspector.onclick = e => {
     const button = e.target.closest('button')
     if (!button) return
@@ -479,7 +538,10 @@ function bindControls() {
     if (button.dataset.go) select(button.dataset.go)
     if (button.dataset.track) {
       tracking = button.dataset.track
-      showDetails()
+      for (const tab of inspector.querySelectorAll('[data-track]')) {
+        tab.classList.toggle('active', tab.dataset.track === tracking)
+        tab.setAttribute('aria-pressed', tab.dataset.track === tracking)
+      }
       connections()
     }
   }
@@ -487,17 +549,20 @@ function bindControls() {
     if (document.querySelector('dialog').open) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
+      $('sidebar').classList.remove('open')
+      $('search').focus()
       $('search').select()
     } else if (e.key === 'Escape') {
-      $('sidebar').classList.remove('open')
+      e.preventDefault()
+      if ($('sidebar').classList.contains('open')) return $('sidebar').classList.remove('open')
       if (selected) select(null)
       else reset()
     } else if (e.target === $('search')) {
-      if (e.key === 'Enter' && visible.length) {
+      if (e.key === 'Enter' && !e.isComposing && visible.length) {
         e.target.blur()
         select(visible[0].id)
       }
-    } else if (!e.metaKey && !e.ctrlKey) {
+    } else if (!e.metaKey && !e.ctrlKey && visible.length) {
       if (['+', '='].includes(e.key)) scaleTo(zoom * 1.2)
       if (e.key === '-') scaleTo(zoom / 1.2)
       if (e.key.startsWith('Arrow') && viewport.contains(e.target)) {
@@ -526,9 +591,14 @@ function bindCanvas() {
       for (const edge of $('edges').querySelectorAll('.faint')) edge.classList.remove('faint')
     }
   }
-  const distance = () => {
+  function pinch() {
     const [a, b] = fingers.values()
-    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    const box = viewport.getBoundingClientRect()
+    return {
+      gap: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      cx: (a.clientX + b.clientX) / 2 - box.left,
+      cy: (a.clientY + b.clientY) / 2 - box.top
+    }
   }
   viewport.onfocusin = e => {
     if (!e.target.matches('.node:focus-visible')) return
@@ -542,13 +612,13 @@ function bindCanvas() {
     }
   }
   viewport.onpointerdown = e => {
-    if (e.button !== 0 || fingers.size >= 2) return
+    if (!visible.length || e.button !== 0 || fingers.size >= 2) return
     $('sidebar').classList.remove('open')
     viewport.setPointerCapture(e.pointerId)
     fingers.set(e.pointerId, e)
     const id = e.target.closest('.node')?.id
     if (fingers.size === 2) {
-      drag = { gap: distance(), moved: true }
+      drag = { ...pinch(), moved: true }
     } else {
       drag = { id, left: e.clientX, top: e.clientY, origin: id ? { ...positions.get(id) } : { x, y } }
     }
@@ -557,9 +627,13 @@ function bindCanvas() {
     if (!drag || !fingers.has(e.pointerId)) return
     fingers.set(e.pointerId, e)
     if (fingers.size >= 2) {
-      const gap = distance()
-      if (drag.gap) scaleTo(zoom * gap / drag.gap)
-      drag.gap = gap
+      const next = pinch()
+      if (drag.gap) {
+        x += next.cx - drag.cx
+        y += next.cy - drag.cy
+        scaleTo(zoom * next.gap / drag.gap, next.cx, next.cy)
+      }
+      Object.assign(drag, next)
       return
     }
     if (!drag.origin) return
@@ -568,6 +642,7 @@ function bindCanvas() {
     if (!drag.moved && Math.hypot(dx, dy) < 4) return
     drag.moved = true
     if (drag.id) {
+      if (!positions.has(drag.id)) return
       positions.set(drag.id, { x: drag.origin.x + dx / zoom, y: drag.origin.y + dy / zoom })
       place(drag.id)
       connections()
@@ -577,10 +652,13 @@ function bindCanvas() {
       transform()
     }
   }
-  viewport.onpointercancel = viewport.onpointerup = e => {
-    fingers.delete(e.pointerId)
-    if (!drag || fingers.size) return
-    if (e.type !== 'pointercancel' && !drag.moved) select(drag.id || null)
+  viewport.onlostpointercapture = viewport.onpointercancel = viewport.onpointerup = e => {
+    if (!fingers.delete(e.pointerId) || !drag || fingers.size) return
+    if (drag.id && !positions.has(drag.id)) {
+      drag = null
+      return
+    }
+    if (e.type === 'pointerup' && !drag.moved) select(drag.id || null)
     else if (drag.id) {
       extent = bounds(visible)
       minimap()
@@ -593,6 +671,7 @@ function bindCanvas() {
   }
   viewport.addEventListener('wheel', e => {
     e.preventDefault()
+    if (!visible.length) return
     const box = viewport.getBoundingClientRect()
     scaleTo(zoom * Math.exp(-e.deltaY * .0025), e.clientX - box.left, e.clientY - box.top)
   }, { passive: false })

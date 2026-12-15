@@ -6,15 +6,27 @@ function parseTasks(markdown) {
   const tasks = []
   let group
   let current
+  let fence
   for (const [index, line] of markdown.split(/\r?\n/).entries()) {
+    const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (fence) {
+      if (delimiter && delimiter[1].startsWith(fence) && !delimiter[2].trim()) fence = null
+      continue
+    }
+    if (delimiter) {
+      fence = delimiter[1]
+      current = null
+      continue
+    }
     if (/^## /.test(line)) {
       const header = line.match(/^## ([A-Z]) · (.+)$/)
       group = header?.[1]
       if (group) groups[group] = header[2].trim()
       current = null
-    } else if (/^- \[[^\]]*\]/.test(line)) {
-      const row = line.match(/^- \[([ xX])\]\s+\*\*(\S+) · (.+?)\*\*.*?（依赖\s+([^）]+)）/)
-      if (!row || !group || !ID.test(row[2]) || row[2][0] !== group) {
+    } else if (/^\s*-\s+\[(?![^\]]+\]\()/.test(line)) {
+      const row = line.trimStart().match(/^- \[([ xX])\]\s+\*\*(\S+) · (.+?)\*\*.*?（依赖\s+([^）]+)）/)
+      if (!row || !group || !ID.test(row[2]) || row[2][0] !== group ||
+          !row[3].trim() || line.split('（依赖').length !== 2) {
         throw new Error('TASK.md 第 ' + (index + 1) + ' 行的编号、分组或依赖格式有误')
       }
       const [, check, id, title, refs] = row
@@ -23,10 +35,11 @@ function parseTasks(markdown) {
       if (deps.length !== new Set(deps).size) throw new Error(id + ' 存在重复依赖')
       current = { id, title, group, deps, checked: check !== ' ', description: '' }
       tasks.push(current)
-    } else if (current && /^ {2}\S/.test(line)) {
+    } else if (current && /^ {2,}\S/.test(line)) {
       current.description += (current.description ? '\n' : '') + line.trim()
     }
   }
+  if (fence) throw new Error('TASK.md 代码块未闭合')
   if (!tasks.length) throw new Error('TASK.md 中没有任务')
   const byId = new Map(tasks.map(t => [t.id, t]))
   const path = []
@@ -46,7 +59,7 @@ function parseTasks(markdown) {
 }
 
 function ciState(checks = []) {
-  const states = checks.map(check => check.conclusion || check.state || check.status)
+  const states = (checks ?? []).map(check => check.conclusion || check.state || check.status)
   if (states.some(s => ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(s))) return 'failed'
   if (states.some(s => !['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(s))) return 'pending'
   return states.includes('SUCCESS') ? 'passed' : 'none'
@@ -54,26 +67,40 @@ function ciState(checks = []) {
 
 // Match a task token in the branch first, then the title. A mention in
 // a PR body (for example a prerequisite) is never evidence of completion.
-function taskId(text) {
-  return text.match(/(?:^|[^a-z0-9])([a-z]\d{2,}(?:-\d+)?)(?![a-z0-9])/i)?.[1].toUpperCase()
+function taskId(text, groups) {
+  const tokens = text.matchAll(/(?:^|[^a-z0-9])([a-z]\d{2,}(?:-\d+)?)(?![a-z0-9])/gi)
+  const ids = new Set()
+  for (const [, token] of tokens) {
+    const id = token.toUpperCase()
+    if (!groups || groups.includes(id[0])) ids.add(id)
+  }
+  return ids.size === 1 ? [...ids][0] : undefined
 }
 
-function summarizePRs(rows) {
+function summarizePRs(rows, groups) {
   return rows.filter(pr => pr.baseRefName === 'main' && pr.state !== 'CLOSED').map(pr => ({
-    id: taskId(pr.headRefName) || taskId(pr.title),
+    id: taskId(pr.headRefName, groups) || taskId(pr.title, groups),
     number: pr.number, branch: pr.headRefName, commit: pr.headRefOid.slice(0, 7),
     merged: pr.state === 'MERGED', draft: pr.isDraft, review: pr.reviewDecision,
     ci: ciState(pr.statusCheckRollup)
   })).filter(pr => pr.id)
 }
 
-function project(markdown, prs, branches, worktrees) {
-  const { tasks, groups } = parseTasks(markdown)
+function project(source, prs, branches, worktrees) {
+  const graph = typeof source === 'string' ? parseTasks(source) : source
+  const { groups } = graph
+  const tasks = graph.tasks.map(t => ({ ...t }))
+  const groupIds = Object.keys(groups)
   const done = new Set()
   for (const task of tasks) {
-    const matches = prs.filter(pr => pr.id === task.id)
-    const pr = matches.find(p => !p.merged) || matches[0]
-    const branch = branches.find(b => taskId(b.name) === task.id)
+    const matches = prs.filter(pr => pr.id === task.id).sort((a, b) => b.number - a.number)
+    const merged = matches.find(p => p.merged)
+    const open = matches.find(p => !p.merged)
+    // An accepted task stays completed during a follow-up review.
+    const accepted = merged && (merged.ci === 'passed' || (merged.ci === 'none' && task.checked))
+    const pr = accepted ? merged : open || merged
+    if (accepted && open) task.followUp = open
+    const branch = branches.find(b => taskId(b.name, groupIds) === task.id)
     task.pr = pr
     task.branch = pr?.branch || branch?.name
     task.commit = pr?.commit || branch?.commit

@@ -3,7 +3,7 @@ const path = require('node:path')
 const http = require('node:http')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
-const { project, summarizePRs } = require('./model')
+const { parseTasks, project, summarizePRs } = require('./model')
 
 const root = path.resolve(__dirname, '../..')
 const repository = 'yjl-001/VocabularyDrilling'
@@ -19,16 +19,16 @@ async function run(command, ...args) {
   return stdout.trim()
 }
 
-async function github() {
+async function github(groups) {
   const fields = 'number,title,headRefName,baseRefName,headRefOid,state,isDraft,reviewDecision,statusCheckRollup'
   const rows = JSON.parse(await run('gh', 'pr', 'list', '--repo', repository,
     '--state', 'all', '--base', 'main', '--limit', '1000', '--json', fields))
   if (rows.length >= 1000) throw new Error('PR limit')
-  return { prs: summarizePRs(rows), syncedAt: new Date().toISOString() }
+  return { prs: summarizePRs(rows, groups), syncedAt: new Date().toISOString() }
 }
 
 async function collect() {
-  const markdown = fs.readFileSync(path.join(root, 'TASK.md'), 'utf8')
+  const parsed = parseTasks(fs.readFileSync(path.join(root, 'TASK.md'), 'utf8'))
   const local = await run('git', 'for-each-ref', '--format=%(refname:short) %(objectname:short)', 'refs/heads/')
   const branches = local.split('\n').map(row => {
     const [name, commit] = row.split(' ')
@@ -39,13 +39,13 @@ async function collect() {
   let remote
   let offline = false
   try {
-    remote = await github()
+    remote = await github(Object.keys(parsed.groups))
   } catch {
     offline = true
     const cache = fs.existsSync(snapshot) && JSON.parse(fs.readFileSync(snapshot, 'utf8').slice(prefix.length))
     remote = cache?.remote || { prs: [], syncedAt: null }
   }
-  const graph = project(markdown, remote.prs, branches, worktrees)
+  const graph = project(parsed, remote.prs, branches, worktrees)
   const data = { ...graph, repository, remote, offline, generatedAt: new Date().toISOString() }
   fs.mkdirSync(output, { recursive: true })
   const temp = snapshot + '.' + process.pid

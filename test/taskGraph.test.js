@@ -26,7 +26,7 @@ test('real TASK.md parses as a DAG with all references pointing forward by rank'
   const file = path.join(__dirname, '../TASK.md')
   const source = fs.readFileSync(file, 'utf8')
   const { tasks } = parseTasks(source)
-  assert.equal(tasks.length, source.match(/^- \[[xX ]\] /gm).length)
+  assert.deepEqual(tasks.map(t => t.id), [...source.matchAll(/^\s*- \[[xX ]\] \*\*(\S+) · /gm)].map(row => row[1]))
   for (const t of tasks) {
     assert.ok(t.description, t.id)
     for (const id of t.deps) assert.ok(tasks.find(p => p.id === id).rank < t.rank)
@@ -98,4 +98,58 @@ test('CI handles CheckRun and StatusContext, with failure taking priority over p
   assert.equal(ciState([{ conclusion: 'SUCCESS' }, { state: 'SUCCESS' }]), 'passed')
   assert.equal(ciState([{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }]), 'pending')
   assert.equal(ciState([{ state: 'PENDING' }, { conclusion: 'TIMED_OUT' }]), 'failed')
+})
+
+test('ignore fenced examples, keep indented tasks and reject ambiguous declarations', () => {
+  const sample = ['~~~md', '## X · example', '- [ ] **X01 · sample**（依赖 —）', '~~~'].join('\n')
+  const source = markdown.replace('- [ ] **A01', sample + '\n  - [ ] **A01')
+  assert.deepEqual(parseTasks(source).tasks.map(t => t.id), ['A03', 'A01', 'A02', 'B01'])
+  assert.throws(() => parseTasks(markdown.replace('依赖 A03）', '依赖 A03）（依赖 A01）')), /依赖/)
+  assert.throws(() => parseTasks(markdown.replace('- [ ] **B01', '- [ **B01')), /格式/)
+  assert.throws(() => parseTasks(markdown + '\n~~~md'), /代码块/)
+  assert.throws(() => parseTasks(markdown.replace('- [ ] **B01', '- [xx] **B01')), /格式/)
+  assert.equal(parseTasks(markdown + '\n- [参考](link)').tasks.length, 4)
+})
+
+test('ambiguous PR titles and version-like branches cannot silently credit another task', () => {
+  const prs = summarizePRs([
+    pull('MERGED', { headRefName: 'docs/notes', title: '整理 A01 和 A02 的依赖' }),
+    pull('MERGED', { headRefName: 'feature/v12', title: 'B01 · 发布' })
+  ], ['A', 'B'])
+  assert.deepEqual(prs.map(p => p.id), ['B01'])
+  assert.equal(project(markdown, prs, [], []).tasks[2].status, 'blocked')
+})
+
+test('re-evaluating the same DAG unlocks newly ready tasks without mutating the earlier snapshot', () => {
+  const parsed = parseTasks(markdown)
+  const before = project(parsed, [], [], [])
+  const after = project(parsed, summarizePRs([pull('MERGED')]), [], [])
+  assert.equal(after.tasks[2].status, 'ready')
+  assert.deepEqual(after.tasks[2].waiting, [])
+  assert.equal(before.tasks[2].status, 'blocked')
+  assert.equal(parsed.tasks[2].status, undefined)
+})
+
+test('a missing check rollup cannot discard successful sync data for other PRs', () => {
+  const prs = summarizePRs([
+    pull('MERGED'),
+    pull('OPEN', { headRefName: 'feature/a02-test', statusCheckRollup: null })
+  ])
+  assert.deepEqual(prs.map(p => p.ci), ['passed', 'none'])
+  assert.equal(project(markdown, prs, [], []).tasks[0].status, 'blocked')
+})
+
+test('a follow-up PR never revokes an existing accepted merge or hides its own failed checks', () => {
+  const prs = summarizePRs([
+    pull('OPEN', { number: 14, statusCheckRollup: [{ state: 'FAILURE' }] }),
+    pull('MERGED')
+  ])
+  for (const rows of [prs, [...prs].reverse()]) {
+    const { tasks } = project(markdown, rows, [], [])
+    assert.equal(tasks[1].status, 'merged')
+    assert.equal(tasks[1].pr.number, 7)
+    assert.equal(tasks[1].followUp.number, 14)
+    assert.equal(tasks[1].followUp.ci, 'failed')
+    assert.equal(tasks[2].status, 'ready')
+  }
 })
