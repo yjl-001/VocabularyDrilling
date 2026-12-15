@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>任务依赖图 · EnglishNativer</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <script defer src="dist/snapshot.js"></script>
   <script defer src="app.js"></script>
@@ -20,6 +21,16 @@
     <span class="branch" title="PR 合并目标" data-icon="branch">main</span>
     <div class="spacer"></div>
     <button id="sync" title="查看数据来源和清单差异"></button>
+    <div id="theme" role="radiogroup" aria-label="显示主题">
+      <label title="浅色主题">
+        <input type="radio" name="theme" value="light" aria-label="Light 浅色" checked>
+        <span data-icon="sun">Light</span>
+      </label>
+      <label title="深色主题">
+        <input type="radio" name="theme" value="dark" aria-label="Dark 深色">
+        <span data-icon="moon">Dark</span>
+      </label>
+    </div>
     <button id="refresh" data-icon="refresh">刷新数据</button>
   </header>
   <aside id="sidebar">

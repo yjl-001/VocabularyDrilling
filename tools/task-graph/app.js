@@ -1,6 +1,8 @@
 /* global window, document, location, fetch, clearTimeout, setTimeout, ResizeObserver */
 const $ = id => document.getElementById(id)
 const icons = {
+  sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M12 7.5a4.5 4.5 0 1 0 .01 0',
+  moon: 'M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z',
   menu: 'M3 6h18M3 12h18M3 18h18',
   branch: 'M6 3v12m0 0c0-5 12 0 12-7M6 15a3 3 0 1 0 .01 0M18 2a3 3 0 1 0 .01 0',
   refresh: 'M21 5v6h-6M3 19v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3',
@@ -22,11 +24,11 @@ const icons = {
   help: 'M12 2a10 10 0 1 0 .01 0M9 9a3 3 0 1 1 5 2c-1.5 1-2 1-2 3m0 3v.1'
 }
 const states = {
-  merged: ['已合并', '#6be5b7'], ready: ['可执行', '#7cb9ff'],
-  active: ['开发中', '#f7c872'], review: ['待评审', '#ba9bff'],
-  changes: ['需修改', '#ffa674'], failed: ['CI 失败', '#ff858b'], blocked: ['等待依赖', '#a1aabb']
+  merged: ['已合并', 'var(--mint)'], ready: ['可执行', 'var(--blue)'],
+  active: ['开发中', 'var(--warning)'], review: ['待评审', 'var(--violet)'],
+  changes: ['需修改', 'var(--orange)'], failed: ['CI 失败', 'var(--red)'], blocked: ['等待依赖', 'var(--blocked)']
 }
-const palette = ['#82c4ff', '#cab0ff', '#72e0c3', '#f8b681', '#e79cae', '#a3bcff', '#c4d590']
+const palette = ['var(--blue)', 'var(--violet)', 'var(--mint)', 'var(--orange)', 'var(--rose)', 'var(--indigo)', 'var(--olive)']
 const ciLabels = { passed: '通过', pending: '进行中', failed: '失败', none: '无结果' }
 const reviews = { APPROVED: '已批准', CHANGES_REQUESTED: '需修改', REVIEW_REQUIRED: '待评审' }
 const WIDTH = 210
@@ -83,7 +85,7 @@ function sidebar() {
     return '<button data-key="' + key + '" style="--color:' + color + '" aria-pressed="' + active +
       '" class="' + (active ? 'active' : '') + '">' + label + '<small>' + count + '</small></button>'
   }
-  $('statuses').innerHTML = row('', '#c9d2df', icon('arrange') + '全部任务', tasks.length, !statusFilter && !groupFilter) +
+  $('statuses').innerHTML = row('', 'var(--secondary)', icon('arrange') + '全部任务', tasks.length, !statusFilter && !groupFilter) +
     Object.entries(states).map(([key, [title, color]]) => {
       const count = tasks.filter(t => t.status === key).length
       if (!count && ['changes', 'failed'].includes(key)) return ''
@@ -297,7 +299,7 @@ function connections() {
     $(t.id).classList.toggle('dim', !!selected && selected !== t.id && !up.has(t.id) && !down.has(t.id))
     $(t.id).classList.toggle('selected', t.id === selected)
   }
-  const colors = { muted: '#626e80', merged: '#63dcb0', ready: '#79b6ff', up: '#62dfc2', down: '#a097ff' }
+  const colors = { muted: 'var(--edge)', merged: 'var(--edge-merged)', ready: 'var(--edge-ready)', up: 'var(--up)', down: 'var(--down)' }
   const markers = Object.entries(colors).map(([name, color]) =>
     '<marker id="tip-' + name + '" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4 0 8Z" fill="' + color + '"/></marker>')
   const paths = links.map(({ from, to }) => {
@@ -319,8 +321,8 @@ function minimap() {
   $('mini').innerHTML = visible.map(t => {
     const p = positions.get(t.id)
     return '<rect x="' + p.x + '" y="' + p.y + '" width="210" height="106" rx="24" fill="' +
-      (t.status === 'blocked' ? '#555e70' : states[t.status][1]) + '"/>'
-  }).join('') + '<rect id="viewBox" rx="40" stroke="#8fb4cc" stroke-width="1" vector-effect="non-scaling-stroke" fill="#9bd4ff18"/>'
+      (t.status === 'blocked' ? 'var(--mini-blocked)' : states[t.status][1]) + '"/>'
+  }).join('') + '<rect id="viewBox" rx="40" stroke="var(--mini-outline)" stroke-width="1" vector-effect="non-scaling-stroke" fill="var(--mini-fill)"/>'
 }
 
 function showDetails() {

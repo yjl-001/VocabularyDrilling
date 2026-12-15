@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const test = require('node:test')
 const fs = require('node:fs')
 const path = require('node:path')
+const vm = require('node:vm')
 const { parseTasks, ciState, summarizePRs, project } = require('../tools/task-graph/model')
 
 const markdown = [
@@ -152,4 +153,43 @@ test('a follow-up PR never revokes an existing accepted merge or hides its own f
     assert.equal(tasks[1].followUp.ci, 'failed')
     assert.equal(tasks[2].status, 'ready')
   }
+})
+
+function loadTheme(localStorage) {
+  const choices = [{ value: 'light' }, { value: 'dark' }]
+  const document = {
+    documentElement: { dataset: {} },
+    addEventListener(event, handler) { this[event] = handler },
+    querySelectorAll: () => choices
+  }
+  const code = fs.readFileSync(path.join(__dirname, '../tools/task-graph/theme.js'), 'utf8')
+  vm.runInNewContext(code, { window: { localStorage }, document })
+  const theme = document.documentElement.dataset.theme
+  document.DOMContentLoaded()
+  assert.equal(choices.find(choice => choice.checked).value, theme)
+  return { theme, choices, dataset: document.documentElement.dataset }
+}
+
+test('task graph defaults to light and restores the last explicit theme before rendering', () => {
+  const values = new Map()
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) }
+  const first = loadTheme(storage)
+  assert.equal(first.theme, 'light')
+  first.choices[1].onchange()
+  assert.equal(first.dataset.theme, 'dark')
+  const second = loadTheme(storage)
+  assert.equal(second.theme, 'dark')
+  second.choices[0].onchange()
+  assert.equal(loadTheme(storage).theme, 'light')
+  assert.equal(loadTheme({ getItem: () => 'unknown' }).theme, 'light')
+})
+
+test('theme changes still work when the browser denies storage', () => {
+  function denied() { throw new Error('Storage disabled') }
+  const { theme, choices, dataset } = loadTheme({ getItem: denied, setItem: denied })
+  assert.equal(theme, 'light')
+  choices[1].onchange()
+  assert.equal(dataset.theme, 'dark')
+  choices[0].onchange()
+  assert.equal(dataset.theme, 'light')
 })

@@ -58,6 +58,7 @@ function listen(port) {
   const host = '127.0.0.1:' + port
   const files = new Map([
     ['/', ['index.html', 'text/html']], ['/index.html', ['index.html', 'text/html']],
+    ['/theme.js', ['theme.js', 'text/javascript']],
     ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']],
     ['/dist/snapshot.js', ['dist/snapshot.js', 'text/javascript']]
   ])
