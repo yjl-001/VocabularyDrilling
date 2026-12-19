@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createLearningRecords } = require('../lib/learningRecords')
 const { buildMastery } = require('../lib/mastery')
-const { content } = require('./fixtures/identity')
+const { content, legacyMappings } = require('./fixtures/identity')
 
 const DAY = 86400000
 const dimensions = {
@@ -217,9 +217,9 @@ function release(ids, contentVersion = content.contentVersion) {
   return { contentVersion, contexts: ids.map(id => ({ id, senseId: 's2' })) }
 }
 
-function intervening(answer, count, start = 2) {
+function intervening(answer, count, start = 2, senseId = 's1') {
   for (let i = 0; i < count; i++) {
-    answer('definition', 'filler', start + i, { senseId: 's1', action: 'skip' })
+    answer('definition', 'filler', start + i, { senseId, action: 'skip' })
   }
 }
 
@@ -337,4 +337,133 @@ test('a late miss on a previous card cannot retroactively invalidate a spaced re
   intervening(answer, 1, 11)
   open().submit(pending.instanceId, { correct: false, optionId: 'o2' })
   assert.deepEqual(replay(history(), packages), before)
+})
+
+// Shape of a migrated A04 presentation, using the stable A01 sample mappings.
+function legacyExposure(index, exposedAt) {
+  const { contentVersion, cardId, legacyKind, senseId, exampleId } = legacyMappings[index]
+  const { contextId } = content.examples.find(example => example.id === exampleId)
+  return {
+    instanceId: 'legacy:' + contentVersion + ':' + index,
+    question: {
+      contentVersion, cardId, questionVersion: null, kind: legacyKind, dimension: 'practice',
+      wordId: 'w1', senseId, contextId, exampleIds: [exampleId]
+    },
+    exposedAt, skippedAt: null, legacy: { skipped: null }, attempt: null
+  }
+}
+
+test('a skipped legacy sentence cannot be reused as new or bypass the normal retry gap', () => {
+  const old = legacyExposure(0, 0)
+  old.skippedAt = 1
+  old.legacy.skipped = true
+  const options = { packages: [content] }
+  const expanded = {
+    ...content, contexts: [...content.contexts, { id: 'c101', senseId: 's1' }, { id: 'c102', senseId: 's1' }]
+  }
+  for (const count of [0, 7, 8]) {
+    const { answer, history } = setup()
+    intervening(answer, 8, 2, 's2')
+    answer('cloze', 'c2', 10, { senseId: 's1', exampleIds: ['e2'] })
+    intervening(answer, count, 11, 's2')
+    const retry = answer('definition', 'c1', 19, { senseId: 's1', exampleIds: ['e1'] })
+    const records = [old, ...history()]
+    for (const packages of [[], [expanded]]) {
+      const result = buildMastery(records, { packages })
+      const durable = result.senses.find(s => s.senseId === 's1')
+      assert.equal(durable.usage.contextId, 'c2')
+      assert.equal(durable.meaning, null)
+    }
+    const result = buildMastery(records, options)
+    const durable = result.senses.find(s => s.senseId === 's1')
+    assert.equal(durable.meaning?.instanceId, count === 8 ? retry.instanceId : undefined)
+    assert.deepEqual(buildMastery([...records, old].reverse(), options), result)
+  }
+})
+
+test('both legacy question kinds count as exposures, never as verification or miss discounts', () => {
+  const first = legacyExposure(0, 0)
+  const second = legacyExposure(1, 1)
+  first.attempt = { submittedAt: 0, correct: true, optionId: 'B', hinted: null, revealed: null }
+  second.attempt = { submittedAt: 1, correct: false, optionId: 'A', hinted: false, revealed: false }
+  const { answer, history } = setup()
+  intervening(answer, 7, 2, 's2')
+  const retry = answer('definition', 'c1', 10, { senseId: 's1', exampleIds: ['e1'] })
+  const state = records => buildMastery(records, { packages: [content] }).senses.find(s => s.senseId === 's1')
+  assert.equal(state([first, second, ...history()]).meaning, null)
+  intervening(answer, 1, 9, 's2')
+  assert.equal(state([first, second, ...history()]).meaning.instanceId, retry.instanceId)
+  assert.equal(state([second, ...history()]).meaning.instanceId, retry.instanceId)
+  assert.equal(state([first, second]).meaning, null)
+})
+
+test('undated legacy history cannot prove first exposure, newness, exhaustion or spacing', () => {
+  const { answer, history } = setup()
+  const old = legacyExposure(0, null)
+  answer('cloze', 'c2', 1, { senseId: 's1' })
+  intervening(answer, 8, 2, 's2')
+  answer('definition', 'c1', 10, { senseId: 's1' })
+  const state = records => buildMastery(records, { packages: [content] }).senses.find(s => s.senseId === 's1')
+  assert.equal(state([old, ...history()]).meaning, null)
+  const fresh = answer('definition', 'c2', 11, { senseId: 's1' })
+  assert.equal(state([old, fresh]).meaning, null)
+  const { answer: other, history: saved } = setup()
+  other('definition', 'a', 0)
+  other('cloze', 'b', 1)
+  intervening(other, 7)
+  other('synonym', 'a', 10)
+  const packages = [release(['a', 'b'])]
+  assert.equal(replay([...saved(), old], packages).meaning, null)
+  assert.equal(replay([...saved(), legacyExposure(0, 9)], packages).meaning.contextId, 'a')
+})
+
+test('a previous miss submitted in the retry exposure millisecond cannot revoke evidence', () => {
+  const { answer, history, open } = setup()
+  const packages = [release(['a', 'b'])]
+  answer('definition', 'a', 0, { action: 'skip' })
+  const pending = answer('definition', 'b', 1, { action: 'defer' })
+  intervening(answer, 8)
+  const retry = answer('synonym', 'a', 10)
+  const before = replay(history(), packages)
+  assert.equal(before.meaning.instanceId, retry.instanceId)
+  open().submit(pending.instanceId, { correct: false, optionId: 'o2' })
+  assert.deepEqual(replay(history().reverse(), packages), before)
+})
+
+test('simultaneous first exposures do not introduce each other, regardless of storage order', () => {
+  const { answer, history } = setup()
+  answer('cloze', 'a', 0)
+  answer('definition', 'b', 0)
+  const records = history()
+  assert.equal(replay(records, []).meaning, null)
+  assert.deepEqual(buildMastery(records), buildMastery(records.reverse()))
+})
+
+test('simultaneous submissions replay identically after a storage key reorder', () => {
+  const { answer, history } = setup()
+  answer('listenSpell', 'a', 0)
+  answer('listenSpell', 'b', DAY)
+  answer('listenSpell', 'c', DAY, { correct: false })
+  const records = history()
+  assert.deepEqual(buildMastery(records), buildMastery(records.reverse()))
+})
+
+test('tied last exposures must all allow a retry, with no arbitrary ID-based gap discount', () => {
+  const { answer, history } = setup()
+  answer('definition', 'a', 0, { action: 'skip' })
+  answer('definition', 'b', 1, { action: 'skip' })
+  answer('definition', 'c', 1, { correct: false })
+  intervening(answer, 7)
+  const packages = [release(['a', 'b', 'c'])]
+  const base = history()
+  const retry = answer('definition', 'a', 10)
+  assert.equal(replay([...base, retry], packages).meaning, null)
+  const eighth = answer('cloze', 'filler', 9, { senseId: 's1' })
+  const same = answer('synonym', 'b', 10)
+  const overlapping = answer('synonym', 'a', 10, { exampleIds: ['b-example'] })
+  for (const records of [base, [...base].reverse()]) {
+    assert.equal(replay([...records, eighth, same], packages).meaning, null)
+    assert.equal(replay([...records, eighth, overlapping], packages).meaning, null)
+    assert.equal(replay([...records, eighth, retry], packages).meaning.instanceId, retry.instanceId)
+  }
 })
