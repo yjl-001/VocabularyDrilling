@@ -1,0 +1,14 @@
+<view class="study">
+  <view class="top"><text>English Nativer</text><text class="number">01 / 24</text></view>
+  <view class="card">
+    <text class="label">IN CONTEXT</text>
+    <text class="line">The long <text class="journey" bindtap="lookup">journey</text> left us <text class="word">exhausted</text>.</text>
+    <text class="hint" bindtap="unavailable">Tap the underlined word to see its meaning.</text>
+  </view>
+  <view class="quiz">
+    <text class="question">Which word is closest in meaning here?</text>
+    <button wx:for="{{options}}" wx:key="id" class="answer {{selected === item.id ? 'chosen' : ''}}"
+      data-id="{{item.id}}" bindtap="answer"><text>{{item.label}}</text><text>○</text></button>
+  </view>
+</view>
+<word-detail id="lookup" bind:close="close" />
