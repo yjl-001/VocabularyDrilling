@@ -1,0 +1,4 @@
+interface:
+  display_name: "批量审查"
+  short_description: "对照需求逐项审查同批 PR，检查跨任务兼容性并记录受审提交"
+  default_prompt: "使用 $batch-review 严格审查本批 PR，在原分支修复并重新验证，不合并。"

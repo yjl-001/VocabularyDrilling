@@ -1,0 +1,4 @@
+interface:
+  display_name: "批量开发"
+  short_description: "按任务图锁定本批可执行任务，分工作区开发、验证并提交草稿 PR"
+  default_prompt: "使用 $batch-develop 开始下一批开发，完成当前可执行任务并分别开草稿 PR，不合并。"
