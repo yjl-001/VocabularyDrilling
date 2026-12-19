@@ -1,0 +1,13 @@
+{
+  "data/word-atlas.json": "c892cccac179b3812693282b84f9f0c4653b224f302a111cd2f980e091c91ca5",
+  "public/atlas/audio/us/durable.mp3": "be6878da8a1cb24e7d9b1c011a08eee7e1d86aedbf5f5e4a42f46482d180da53",
+  "public/atlas/audio/ex/durable.mp3": "c713a6511421ed943f0c5baa15e18ef84880f747a69d68518f3882e8f8e2bbd2",
+  "public/atlas/audio/us/coloured.mp3": "dd1084fa7cb318019e7b869c9590f998e87b511945746adff07796d5de42b928",
+  "public/atlas/audio/ex/coloured.mp3": "2d7872f8fb04037d0d52ec563dd1b8abf8508a993bf266e80bf37c3862a15340",
+  "public/atlas/audio/us/read.mp3": "79bcf66b4a610a244f431bf94bf8ce500f37e461496b081b632f26a449f81f35",
+  "public/atlas/audio/ex/read.mp3": "999f7b9960d0e7057a1424fbf969b00132c5a576ca070fc27725d04ac40b78a5",
+  "public/atlas/audio/us/ship.mp3": "bd06144707d9316a1e97fac57f0dd69fb71e87d4136aef40a713cc57c51a5459",
+  "public/atlas/audio/ex/ship.mp3": "ecdf545894466ccd7b60717d969f0f731ff5ee4ce400d411b144c89f48a0e879",
+  "public/atlas/audio/us/colour.mp3": "39db057057d7be37dc9ee9140491b445ff2258867f3dc8643a33ac6dbab86fc7",
+  "public/atlas/audio/ex2/colour.mp3": "de259af4c1cfdbf2aefa2a04d7905dc342e7574555d7da982f90f3fea641923f"
+}
