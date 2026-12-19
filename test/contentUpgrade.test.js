@@ -343,12 +343,95 @@ test('torn activation markers cannot allow a same-version rewrite of a historica
   progress(app)
   const deck = app.open().install(second())
   const ref = app.records().expose('new', deck, 'q1').question
-  const key = [...app.data.keys()].find(key => key.endsWith(':commit:2'))
-  app.data.set(key, 'broken')
+  damageSecondCommit(app)
   assert.deepEqual(app.open().current(), first())
   const changed = second()
   changed.cards[1].question.options[1].label = 'year'
   assert.throws(() => app.open().install(changed), /Conflicting/)
   app.open().install(second())
   assert.equal(app.open().resolveQuestion(ref).card.question.options[1].label, 'week')
+})
+
+function damageSecondCommit(app) {
+  const key = [...app.data.keys()].find(name => name.endsWith(':commit:2'))
+  assert.ok(key)
+  app.data.set(key, 'broken')
+}
+
+test('a damaged middle commit keeps the published version available to historical attempts', () => {
+  const app = setup()
+  progress(app)
+  const middle = app.open().install(second())
+  const ref = app.records().expose('middle', middle, 'q1').question
+  app.records().submit('middle', { optionId: 'o2', correct: false })
+  const third = second()
+  third.contentVersion = 'fixture-v3'
+  third.cards[1].question.options[1].label = 'year'
+  third.cards[1].questionVersion++
+  app.open().install(third)
+  damageSecondCommit(app)
+  assert.deepEqual(app.open().current(), third)
+  assert.equal(app.open().resolveQuestion(ref).card.question.options[1].label, 'week')
+  assert.deepEqual(app.open().readVersion('fixture-v2'), middle)
+  assert.deepEqual(app.open().current(), third)
+  assert.deepEqual(app.open().install(second()), middle)
+  assert.equal(app.records().getInstance('middle').attempt.optionId, 'o2')
+})
+
+test('a damaged commit cannot drop published withdrawals or lower question revisions', () => {
+  const app = setup()
+  progress(app)
+  app.open().install(second())
+  damageSecondCommit(app)
+  assert.deepEqual(app.open().current(), first())
+  assert.throws(() => app.open().install({ ...first(), contentVersion: 'fixture-v3' }))
+  const revived = second()
+  revived.contentVersion = 'fixture-v3'
+  revived.withdrawnCardIds = []
+  revived.cards.push(first().cards[1])
+  assert.throws(() => app.open().install(revived), /Reassigned identity: q2/)
+  const stale = second()
+  stale.contentVersion = 'fixture-v3'
+  stale.cards[1].questionVersion--
+  assert.throws(() => app.open().install(stale), /Stale questionVersion: q1/)
+  assert.deepEqual(app.open().current(), first())
+})
+
+test('an interrupted publication copy is repaired from a verified commit before switching', () => {
+  for (const retry of [true, false]) {
+    const app = setup()
+    progress(app)
+    const write = app.storage.setStorageSync
+    app.storage.setStorageSync = (key, value) => {
+      if (key.endsWith(':published:2')) return write(key, value.slice(0, -1))
+      write(key, value)
+    }
+    assert.throws(() => app.open().install(second()), /verification/)
+    assert.deepEqual(app.open().current(), second())
+    app.storage.setStorageSync = write
+    if (retry) app.open().install(second())
+    else app.open().rollback('fixture-v1')
+    damageSecondCommit(app)
+    assert.deepEqual(app.open().current(), first())
+    assert.deepEqual(app.open().readVersion('fixture-v2'), second())
+    assert.deepEqual(app.open().rollback('fixture-v2'), second())
+    assert.deepEqual(app.open().current(), second())
+  }
+})
+
+test('staging without a verified commit never contributes withdrawals to release history', () => {
+  const app = setup()
+  progress(app)
+  const write = app.storage.setStorageSync
+  app.storage.setStorageSync = (key, value) => {
+    if (key.endsWith(':commit:2')) return write(key, 'broken')
+    write(key, value)
+  }
+  assert.throws(() => app.open().install(second()), /verification/)
+  app.storage.setStorageSync = write
+  const third = { ...first(), contentVersion: 'fixture-v3' }
+  assert.deepEqual(app.open().install(third), third)
+  assert.throws(() => app.open().readVersion('fixture-v2'), /unavailable/)
+  assert.throws(() => app.open().rollback('fixture-v2'), /unavailable/)
+  assert.deepEqual(app.open().current(), third)
 })
