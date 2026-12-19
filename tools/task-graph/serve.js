@@ -63,11 +63,14 @@ function listen(port) {
     ['/dist/snapshot.js', ['dist/snapshot.js', 'text/javascript']]
   ])
   let refreshing
-  http.createServer(async (req, res) => {
+  // Reserve the port before collecting so a repeated launch waits for this sync.
+  let starting = true
+  const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
     if (req.headers.host !== host) return res.writeHead(403).end()
+    if (starting) return res.writeHead(503, { 'X-Task-Graph': 'starting' }).end()
     if (req.url === '/refresh' && req.method === 'POST') {
       if (req.headers.origin !== 'http://' + host || req.headers['x-task-graph'] !== 'refresh') {
         return res.writeHead(403).end()
@@ -88,14 +91,30 @@ function listen(port) {
       if (error) return res.writeHead(404).end()
       res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8' }).end(data)
     })
-  }).listen(port, '127.0.0.1', () => console.log('任务依赖图  http://' + host))
+  })
+  server.on('error', fail)
+  server.listen(port, '127.0.0.1', async () => {
+    try {
+      await initialSnapshot()
+      starting = false
+      console.log('任务依赖图  http://' + host)
+    } catch (error) {
+      server.close()
+      fail(error)
+    }
+  })
 }
 
-collect().then(data => {
+async function initialSnapshot() {
+  const data = await collect()
   console.log(data.tasks.length + ' 个任务 · 快照已生成 ' + snapshot)
   if (data.offline) console.warn('GitHub 未连接，请检查 gh 登录和网络。当前使用缓存或本地数据。')
-  if (!process.argv.includes('--snapshot')) listen(Number(process.env.PORT || 4178))
-}).catch(error => {
+}
+
+function fail(error) {
   console.error(error.message)
   process.exitCode = 1
-})
+}
+
+if (process.argv.includes('--snapshot')) initialSnapshot().catch(fail)
+else listen(Number(process.env.PORT || 4178))
