@@ -494,3 +494,111 @@ test('a dropped first view followed immediately by exit preserves the new exposu
   assert.equal(store.history().find(row => !row.attempt).exposedAt, null)
   assert.equal(store.getPosition().index, 0)
 })
+
+for (const fault of ['none', 'stale', 'partial', 'missing']) {
+  test(`multi-round migration retains the exit and verifies the saved answers (fault: ${fault})`, () => {
+    const { storage, data, store, open } = setup()
+    const page = completeDeck(storage)
+    const write = storage.setStorageSync
+    let finalRound = false
+    let rejectProgress = fault === 'stale'
+    storage.setStorageSync = (key, value) => {
+      if (rejectProgress && key === PROGRESS) throw new Error('progress unavailable')
+      if (finalRound && fault === 'missing' && key === EVENTS && value.at(-1).type === 'card_view' &&
+          value.at(-1).cardId === cards[2].cardId) {
+        throw new Error('third view unavailable')
+      }
+      write(key, value)
+    }
+    page.restartSample()
+    for (const [current, card] of cards.entries()) {
+      page.onSwiperChange({ detail: { current } })
+      const option = fault === 'missing' ? 1 : 0
+      page.onAnswer({ currentTarget: { dataset: { card: card.cardId, option } } })
+    }
+    page.restartSample()
+    finalRound = true
+    if (fault === 'partial') rejectProgress = true
+    for (let current = 0; current < 2; current++) {
+      page.onAnswer({ currentTarget: { dataset: { card: cards[current].cardId, option: 1 } } })
+      page.onSwiperChange({ detail: { current: current + 1 } })
+    }
+    page.onUnload()
+    storage.setStorageSync = write
+    const source = structuredClone(data)
+    assert.equal(store.migrateLegacySample(), 'migrated')
+    assert.equal(open().migrateLegacySample(), 'already-migrated')
+    assert.equal(open().stats().submitted, 50)
+    assert.equal(open().stats().exposures, 51)
+    assert.equal(open().getPosition().index, 2)
+    const unanswered = open().history().find(row => !row.attempt)
+    assert.equal(unanswered.question.cardId, cards[2].cardId)
+    assert.equal(unanswered.exposedAt === null, fault === 'missing')
+    for (const [key, value] of source) assert.deepEqual(data.get(key), value)
+  })
+}
+
+test('stale skips stay in their original round across two more restarts', () => {
+  const { storage, store } = setup()
+  const page = samplePage(storage)
+  page.onLoad()
+  const write = storage.setStorageSync
+  for (let round = 0; round < 2; round++) {
+    for (const [current, card] of cards.entries()) {
+      page.onSwiperChange({ detail: { current } })
+      if (round || current) page.onAnswer({ currentTarget: { dataset: { card: card.cardId, option: 0 } } })
+    }
+    storage.setStorageSync = (key, value) => {
+      if (key === PROGRESS) throw new Error('progress unavailable')
+      write(key, value)
+    }
+    page.restartSample()
+  }
+  page.onAnswer({ currentTarget: { dataset: { card: 'durable-1', option: 0 } } })
+  page.onUnload()
+  storage.setStorageSync = write
+  store.migrateLegacySample()
+  assert.equal(store.stats().submitted, 48)
+  assert.equal(store.stats().skipped, 1)
+  assert.equal(store.history().find(row => row.legacy.skipped).attempt, null)
+})
+
+test('a lost skip event still matches a new upward departure before answering', () => {
+  const progress = {
+    version: LEGACY_VERSION, current: 1,
+    viewed: { 'durable-1': true, [cards[1].cardId]: true }, skipped: { 'durable-1': true }
+  }
+  const { store } = setup(progress, [
+    event('card_view', 1), event('card_skip', 2),
+    event('card_view', 3, { cardId: cards[1].cardId }),
+    event('card_view', 4, { cardId: 'concise-2' }),
+    event('card_view', 5), event('card_leave', 6, { direction: 'up' }),
+    event('card_view', 7, { cardId: cards[1].cardId })
+  ])
+  store.migrateLegacySample()
+  assert.equal(store.stats().skipped, 2)
+  assert.equal(store.history().find(row => row.exposedAt === 5).skippedAt, null)
+})
+
+test('a newer position backed by progress beyond the last session survives an event outage', () => {
+  const { storage, store } = setup()
+  const page = samplePage(storage)
+  page.onLoad()
+  page.onSwiperChange({ detail: { current: 1 } })
+  page.onUnload()
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key === EVENTS) throw new Error('events unavailable')
+    write(key, value)
+  }
+  const next = samplePage(storage)
+  next.onLoad()
+  next.onSwiperChange({ detail: { current: 2 } })
+  next.onAnswer({ currentTarget: { dataset: { card: cards[2].cardId, option: 1 } } })
+  next.onUnload()
+  storage.setStorageSync = write
+  store.migrateLegacySample()
+  assert.equal(store.getPosition().index, 2)
+  assert.equal(store.stats().submitted, 1)
+  assert.equal(store.history().find(row => row.attempt).attempt.submittedAt, null)
+})
