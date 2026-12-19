@@ -1,0 +1,4 @@
+interface:
+  display_name: "批量合并"
+  short_description: "核对批次、审查提交和最新检查，按授权逐项合并并清理工作区"
+  default_prompt: "使用 $batch-merge 预检本批 PR，列出可以合并的项目和阻塞原因，先不要合并。"
