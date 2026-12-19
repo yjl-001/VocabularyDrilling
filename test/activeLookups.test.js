@@ -198,3 +198,155 @@ test('only a matching completed practice clears the selected sources, preserving
   completeRevisit(open(), pool().senses[0], 'next')
   assert.ok(pool().senses.every(s => s.lookupPriority === 0))
 })
+
+test('unmapped homographs retain both meanings after repeated taps and a restart', () => {
+  const { deck, records, open, pool } = setup()
+  const example = deck.examples[3]
+  const text = 'The bank built a durable wall along the river bank.'
+  Object.assign(example, {
+    text, target: { formId: 'f1', start: 17, end: 24 },
+    lookups: [
+      { start: 4, end: 8, gloss: 'A financial institution.' },
+      { start: 46, end: 50, gloss: 'The side of a river.' }
+    ]
+  })
+  Object.assign(deck.cards[2], { senseId: 's1', contextId: 'c1' })
+  example.contextId = 'c1'
+  const choice = createChoice(deck, 'q4')
+  records.expose('a', deck, 'q4')
+  for (const index of [2, 18, 2, 18]) {
+    const entry = choice.lookupToken('e4', index)
+    assert.equal(entry.text, 'bank')
+    recordLookup(open(), deck, 'a', { entry, exampleId: 'e4', trigger: 'tap', view: 'current' })
+  }
+  const { queries } = open().getInstance('a')
+  assert.deepEqual(queries.map(q => [q.queryId, q.gloss, q.exampleId, q.sentence, q.count]), [
+    ['0', 'A financial institution.', 'e4', text, 1],
+    ['1', 'The side of a river.', 'e4', text, 1]
+  ])
+  assert.ok(queries.every(q => q.senseId === null && q.pending))
+  assert.equal(pool().senses.some(s => s.fromQuery), false)
+})
+
+test('unmapped entries keep distinct sentence and option sources until a sense is known', () => {
+  const { deck, records, open, tap } = setup()
+  const first = deck.examples[3]
+  delete first.lookups[0].senseId
+  deck.examples.push({ ...first, id: 'e5', text: 'The journey left me exhausted again.' })
+  deck.cards[2].exampleIds.push('e5')
+  deck.cards[2].question.options[3] = { id: 'o4', label: 'journey', gloss: 'A trip.' }
+  records.expose('a', deck, 'q4')
+  for (let i = 0; i < 2; i++) {
+    tap('a')
+    tap('a', undefined, { exampleId: 'e5' })
+    tap('a', 'o4')
+  }
+  assert.deepEqual(open().getInstance('a').queries.map(q => [q.exampleId, q.optionId, q.count]),
+    [['e4', null, 1], ['e5', null, 1], ['e4', 'o4', 1]])
+})
+
+test('a practice started after a clock rollback can close an earlier lookup across restarts', () => {
+  const { deck, records, storage, tap, pool, open } = setup()
+  records.expose('a', deck, 'q4')
+  tap('a', 'o2')
+  const selected = pool().senses[0]
+  const afterReset = createLearningRecords(storage, () => 0)
+  afterReset.expose('review', deck, 'q1')
+  afterReset.submit('review', { optionId: 'o1', correct: true })
+  completeRevisit(open(), selected, 'review')
+  assert.equal(open().getInstance('a').queries[0].pending, false)
+  assert.equal(open().getInstance('a').queries[0].at, 1)
+})
+
+test('replaying an earlier practice never closes newer queries with earlier or equal timestamps', () => {
+  for (const time of [1, 500]) {
+    const { deck, records, storage, tap, pool, open } = setup()
+    createLearningRecords(storage, () => time).expose('old', deck, 'q1')
+    records.expose('a', deck, 'q4')
+    tap('a', 'o2')
+    open().expose('old', deck, 'q1')
+    open().submit('old', { optionId: 'o1', correct: true })
+    completeRevisit(open(), pool().senses[0], 'old')
+    assert.equal(open().getInstance('a').queries[0].pending, true)
+  }
+})
+
+test('an interrupted lookup cannot be acknowledged by a practice exposed before its retry', () => {
+  const { deck, records, storage, tap, open, pool } = setup()
+  records.expose('a', deck, 'q4')
+  const write = storage.setStorageSync
+  let writes = 0
+  storage.setStorageSync = (key, value) => {
+    if (++writes === 2) throw new Error('disk full')
+    write(key, value)
+  }
+  assert.throws(() => tap('a', 'o2'), /disk full/)
+  assert.equal(pool().senses.some(s => s.fromQuery), false)
+  storage.setStorageSync = write
+  createLearningRecords(storage, () => 500).expose('early', deck, 'q1')
+  tap('a', 'o2')
+  tap('a', 'o2')
+  open().submit('early', { optionId: 'o1', correct: true })
+  completeRevisit(open(), pool().senses[0], 'early')
+  const selected = pool().senses[0]
+  assert.equal(selected.revisit.sources.length, 1)
+  open().expose('next', deck, 'q1')
+  open().submit('next', { optionId: 'o1', correct: true })
+  completeRevisit(open(), selected, 'next')
+  assert.equal(pool().senses.some(s => s.fromQuery), false)
+})
+
+test('old records use timestamp order and old practices cannot clear newly ordered queries', () => {
+  const { deck, records, storage, tap, open, pool } = setup()
+  records.expose('a', deck, 'q4')
+  tap('a', 'o2')
+  records.expose('practice', deck, 'q1')
+  records.submit('practice', { optionId: 'o1', correct: true })
+  // Simulate version-one instances written before query ordering was added.
+  for (const key of storage.getStorageInfoSync().keys) {
+    const { data } = storage.getStorageSync(key)
+    delete data.lookupOrderAtExposure
+    delete data.queryOrders
+  }
+  records.expose('b', deck, 'q4')
+  const reset = createLearningRecords(storage, () => 0)
+  reset.query('b', {
+    exampleId: 'e4', optionId: 'o2', form: 'colour', sentence: deck.examples[3].text,
+    gloss: 'A shade.', wordId: 'w2', senseId: 's2'
+  })
+  completeRevisit(open(), pool().senses[0], 'practice')
+  assert.equal(open().getInstance('a').queries[0].pending, false)
+  assert.equal(open().getInstance('b').queries[0].pending, true)
+})
+
+test('a timestamp tie or rollback cannot settle an unordered lookup from an older version', () => {
+  const { deck, records, storage, tap, open, pool } = setup()
+  records.expose('a', deck, 'q4')
+  tap('a', 'o2')
+  const source = storage.getStorageSync('english_nativer_learning:instance:a').data
+  delete source.queryOrders
+  delete source.lookupOrderAtExposure
+  const selected = pool().senses[0]
+  for (const time of [0, 1, 2]) {
+    const practice = createLearningRecords(storage, () => time)
+    const id = 'practice-' + time
+    practice.expose(id, deck, 'q1')
+    practice.submit(id, { optionId: 'o1', correct: true })
+    completeRevisit(open(), selected, id)
+    assert.equal(open().getInstance('a').queries[0].pending, time <= 1)
+  }
+})
+
+test('missing or invalid order metadata on a new source does not fall back to wall time', () => {
+  const { deck, records, storage, tap, open, pool } = setup()
+  records.expose('a', deck, 'q4')
+  tap('a', 'o2')
+  const selected = pool().senses[0]
+  records.expose('review', deck, 'q1')
+  records.submit('review', { optionId: 'o1', correct: true })
+  for (const order of [null, 0, -1, 0.5, '1', undefined]) {
+    storage.getStorageSync('english_nativer_learning:instance:a').data.queryOrders = { 0: order }
+    completeRevisit(open(), selected, 'review')
+    assert.equal(open().getInstance('a').queries[0].pending, true)
+  }
+})
