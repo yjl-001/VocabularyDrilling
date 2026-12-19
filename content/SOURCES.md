@@ -1,4 +1,12 @@
-# 首批样本来源记录
+# 内容来源记录
+
+## Word Atlas 主资源库
+
+2026-12-19 引入 [Word Atlas 固定提交 a921543](https://github.com/designfuchen/word-atlas/tree/a921543afba6b9600030f85617ef0a11c6f4ac55)。Word Atlas contributors — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。保留原词条字段，改为逐条 JSON 存储，新增媒体校验清单。插图、缩略图、成品录音保持原文件。见[版本、署名、复现和审校要求](word-atlas/README.md)。
+
+该库用于制作后续内容。当前运行包沿用以下首批样本。
+
+## 首批样本来源记录
 
 核对日期：2026-10-11。
 

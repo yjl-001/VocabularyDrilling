@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "scripts": {
     "build": "node scripts/build.js",
+    "atlas:import": "node scripts/word-atlas/import.js install",
+    "atlas:verify": "node scripts/word-atlas/import.js verify",
     "lint": "eslint .",
     "test": "node --test test/*.test.js",
     "test:integration": "npm run build && node --test test/integration/*.test.js",
