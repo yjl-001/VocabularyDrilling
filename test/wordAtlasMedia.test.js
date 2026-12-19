@@ -117,3 +117,55 @@ test('only explicitly approved, unambiguous and present supplements fill gaps', 
     assert.deepEqual(selectMedia(null, target, available, [{ ...row, ...patch }]), empty)
   }
 })
+
+test('quotes delimit a word but an internal apostrophe or hyphen does not', () => {
+  for (const quoted of ["'durable'", '‘durable’', '“durable”']) {
+    const single = { ...target, sentence: 'Try ' + quoted + '.' }
+    assert.equal(selectMedia(durable, single, files).word.accent, 'us')
+    const repeated = { ...target, sentence: 'Is ' + quoted + ' the same as durable?' }
+    assert.deepEqual(selectMedia(durable, repeated, files), empty)
+  }
+  for (const sentence of ['durable’s', "durable's", 'not’durable', 'non-durable']) {
+    assert.deepEqual(selectMedia(durable, { ...target, sentence }, files), empty)
+  }
+})
+
+test('a single supplement cannot be a word and a sentence or have conflicting readings', () => {
+  const clip = {
+    kind: 'sentence', form: target.form, sentence: target.sentence, ipa: target.ipa.us,
+    accent: 'us', path: 'supplements/durable.mp3', sourceId: 'fixture', approvedBy: 'fixture'
+  }
+  const available = new Set([clip.path])
+  for (const patch of [
+    { kind: 'word' }, { form: 'boots' }, { sentence: 'It is durable.' },
+    { accent: 'uk' }, { ipa: '/wrong/' }
+  ]) {
+    assert.deepEqual(selectMedia(null, target, available, [clip, { ...clip, ...patch }]), empty)
+  }
+  const word = { ...clip, kind: 'word' }
+  const shared = selectMedia(null, target, available, [word, { ...word, sentence: 'It is durable.' }])
+  assert.equal(shared.word.path, clip.path)
+})
+
+test('a word recording cannot back both pronunciations of use even across sentences', () => {
+  const entry = { id: 'use', w: 'use', us: '/juːz/, /juːs/', uk: '/juːz/, /juːs/' }
+  for (const accent of ['us', 'uk']) {
+    const path = root + accent + '/use.mp3'
+    const available = new Set([path])
+    const verb = {
+      kind: 'word', form: 'use', sentence: 'I use it.', ipa: '/juːz/',
+      accent, path, sourceId: 'fixture', approvedBy: 'fixture'
+    }
+    const noun = { ...verb, sentence: 'What is its use?', ipa: '/juːs/' }
+    for (const row of [verb, noun]) {
+      const request = { form: row.form, sentence: row.sentence, ipa: { [accent]: row.ipa } }
+      assert.equal(selectMedia(entry, request, available, [row]).word.path, path)
+      assert.deepEqual(selectMedia(entry, request, available, [verb, noun]), empty)
+    }
+  }
+  const conflict = {
+    kind: 'word', form: 'durable', sentence: target.sentence, ipa: '/wrong/',
+    accent: 'us', path: root + 'us/durable.mp3', sourceId: 'fixture', approvedBy: 'fixture'
+  }
+  assert.deepEqual(selectMedia(durable, target, new Set([conflict.path]), [conflict]), empty)
+})
