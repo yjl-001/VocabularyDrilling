@@ -30,7 +30,7 @@ function setup() {
     const card = { ...content.cards[spelling ? 1 : 0], kind, dimension, senseId, contextId, exampleIds }
     const deck = {
       ...content, cards: [card], contexts: [{ id: contextId, senseId }],
-      examples: exampleIds.map(id => ({ id, contextId, target: { formId: 'f2' } }))
+      examples: exampleIds.map(id => ({ id, contextId, target: { formId: senseId === 's1' ? 'f1' : 'f2' } }))
     }
     const id = String(data.size)
     const candidates = ['or', 'ar', 'col', 'our'].map(text => ({ id: text, text }))
@@ -209,4 +209,117 @@ test('verification follows submission times even when exposures were out of orde
   answer('listenSpell', 'later', DAY + 1, { exposedAt: 0 })
   answer('listenSpell', 'earlier', 1)
   assert.deepEqual(state().soundForm.map(item => item.contextId), ['earlier', 'later'])
+})
+
+// The catalog comes from the release, independently of the recorded exposures.
+function release(ids, contentVersion = content.contentVersion) {
+  return { contentVersion, contexts: ids.map(id => ({ id, senseId: 's2' })) }
+}
+
+function intervening(answer, count, start = 2) {
+  for (let i = 0; i < count; i++) {
+    answer('definition', 'filler', start + i, { senseId: 's1', action: 'skip' })
+  }
+}
+
+function replay(history, packages, minCardsByInstance) {
+  return buildMastery(history, { packages, minCardsByInstance }).senses.find(s => s.senseId === 's2')
+}
+
+test('two exhausted contexts allow a spaced retry after a skip, with a separate usage context', () => {
+  const { answer, history } = setup()
+  const packages = [release(['a', 'b'])]
+  answer('definition', 'a', 0, { action: 'skip' })
+  answer('cloze', 'b', 1)
+  intervening(answer, 8)
+  const retry = answer('synonym', 'a', 10)
+  const saved = history()
+  const result = replay(saved, packages)
+  assert.equal(result.meaning.instanceId, retry.instanceId)
+  assert.equal(result.usage.contextId, 'b')
+  assert.deepEqual(replay([...saved, ...saved].reverse(), packages), result)
+  assert.equal(replay(saved, packages, new Map([[retry.instanceId, 9]])).meaning, null)
+  assert.equal(replay(saved, []).meaning, null)
+  assert.equal(replay(saved, [release(['a', 'b'], 'another-release')]).meaning, null)
+  assert.equal(replay(saved, [...packages, release(['a', 'b', 'c'])]).meaning, null)
+  assert.equal(replay(saved, [release(['b', 'c'])]).meaning, null)
+})
+
+test('four contexts, two successful sound checks and usage can be completed by a spaced meaning retry', () => {
+  const { answer, history } = setup()
+  const packages = [release(['intro', 'usage', 'audio', 'last'])]
+  answer('definition', 'intro', 0)
+  answer('cloze', 'usage', 1)
+  answer('listenSpell', 'audio', 2)
+  answer('listenSpell', 'last', DAY + 2)
+  intervening(answer, 10, DAY + 3)
+  const retry = answer('definition', 'intro', DAY + 13)
+  const gap = new Map([[retry.instanceId, 10]])
+  const result = replay(history(), packages, gap)
+  assert.equal(result.masteredAt, DAY + 13)
+  assert.equal(result.firstMasteredAt, DAY + 13)
+  assert.equal(result.soundForm.length, 2)
+  // An added context in a later package does not revoke this historical answer.
+  const newer = release(['intro', 'usage', 'audio', 'last', 'more'], 'v2')
+  assert.deepEqual(replay(history(), [...packages, newer], gap), result)
+  const changed = history()
+  changed.at(-1).question.contentVersion = 'v2'
+  assert.equal(replay(changed, [...packages, newer], gap).meaning, null)
+})
+
+test('after a miss, five other cards must follow submission, not merely exposure', () => {
+  const { answer, history } = setup()
+  const packages = [release(['a', 'b'])]
+  answer('definition', 'a', 0)
+  answer('definition', 'b', 5, { correct: false, exposedAt: 1 })
+  intervening(answer, 3)
+  intervening(answer, 5, 6)
+  const retry = answer('definition', 'a', 11)
+  const saved = history()
+  assert.equal(replay(saved, packages).meaning.instanceId, retry.instanceId)
+  assert.equal(replay(saved, packages, new Map([[retry.instanceId, 6]])).meaning, null)
+  const early = saved.filter(record => record.exposedAt !== 10)
+  assert.equal(replay([...early, ...early], packages, new Map([[retry.instanceId, 1]])).meaning, null)
+})
+
+test('a different sense cannot exhaust this catalog or pad a same-word interval', () => {
+  const { answer, history } = setup()
+  answer('definition', 'a', 0)
+  answer('synonym', 'b', 1, { action: 'skip' })
+  intervening(answer, 7)
+  answer('cloze', 'c', 9, { senseId: 's3' })
+  const retry = answer('definition', 'a', 11)
+  assert.equal(replay(history(), [release(['a', 'b'])], new Map([[retry.instanceId, 1]])).meaning, null)
+  intervening(answer, 1, 10)
+  assert.equal(replay(history(), [release(['a', 'b', 'c'])]).meaning, null)
+  assert.equal(replay(history(), [release(['a', 'b'])]).meaning.instanceId, retry.instanceId)
+})
+
+test('retries require a different context and different examples, without extra assistance', () => {
+  for (const [context, options] of [
+    ['b', { exampleIds: ['another-sentence'] }], ['a', { exampleIds: ['other', 'b-example'] }],
+    ['a', { action: 'hint' }], ['a', { action: 'reveal' }], ['a', { action: 'skip' }], ['a', { correct: false }]
+  ]) {
+    const { answer, history } = setup()
+    answer('definition', 'a', 0)
+    answer('cloze', 'b', 1)
+    intervening(answer, 8)
+    answer('synonym', context, 10, options)
+    assert.equal(replay(history(), [release(['a', 'b'])]).meaning, null)
+  }
+})
+
+test('after missing all four contexts, four intervening cards are too few but five allow a retry', () => {
+  const ids = ['a', 'b', 'c', 'd']
+  const packages = [release(ids)]
+  for (const count of [4, 5]) {
+    const { answer, history } = setup()
+    ids.forEach((id, i) => answer('definition', id, i, { correct: false }))
+    intervening(answer, count, 4)
+    const retry = answer('definition', 'a', 4 + count)
+    const result = replay(history(), packages)
+    assert.equal(result.meaning?.instanceId, count === 5 ? retry.instanceId : undefined)
+    assert.equal(result.usage, null)
+    assert.equal(result.masteredAt, null)
+  }
 })
