@@ -28,7 +28,10 @@
   },
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      { "type": "folder", "value": "content/word-atlas" },
+      { "type": "folder", "value": "scripts/word-atlas" }
+    ],
     "include": []
   },
   "editorSetting": {}

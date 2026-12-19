@@ -1,0 +1,18 @@
+{
+  "source": "https://github.com/designfuchen/word-atlas",
+  "revision": "a921543afba6b9600030f85617ef0a11c6f4ac55",
+  "attribution": "Word Atlas contributors — CC BY 4.0",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "sourcePath": "data/word-atlas.json",
+  "upstreamSha256": "c892cccac179b3812693282b84f9f0c4653b224f302a111cd2f980e091c91ca5",
+  "contentLicenseSha256": "88046514d7ccea55d7cd7c02ca493fcc5f6bf0a071068f985f24ea67698e51bc",
+  "entriesSha256": "f9a76adc59d4989515065f2ff58b1ebce370de33942acb12ab3596e9682c12b2",
+  "mediaListSha256": "e6fa6f391dd9d14998a1880c4a1f1a92cd5c21e7fd22784d2e2163b7ca278900",
+  "counts": {
+    "words": 7298,
+    "senses": 13733,
+    "examples": 14596,
+    "media": 37501,
+    "mediaBytes": 650545720
+  }
+}
