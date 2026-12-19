@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const { questionRef } = require('../lib/contentIdentity')
+const { createChoice } = require('../lib/choice')
 const { validateContentPackage } = require('../lib/contentValidation')
 const { validateContent } = require('../lib/feed')
 const { makePackage } = require('./fixtures/validationPackage')
@@ -152,6 +153,64 @@ test('C02 plans retain case and attached internal hyphens or apostrophes', () =>
     assert.match(errors.join('\n'), /plans\/p03.*spelling the registered form/, text)
   }
   blocked(c => { c.plans[0].distractors = ['-'] }, /invalid distractors/)
+})
+
+test('a multi-word target occupies one span, with lookups outside both ends', () => {
+  const content = packageWithForm('post office', ['post ', 'of', 'fice'])
+  const example = content.examples[0]
+  example.text = 'Visit the post office today.'
+  example.target = { formId: 'f03', start: 10, end: 21 }
+  example.lookups = [
+    { start: 0, end: 5, gloss: 'Go to a place.' },
+    { start: 6, end: 9, gloss: 'This one.' },
+    { start: 22, end: 27, gloss: 'On this day.' }
+  ]
+  for (const asset of content.audio.slice(0, 2)) asset.sentence = example.text
+  passes(content)
+  const choice = createChoice(content, 'b05-q0')
+  const tokens = choice.prompt.examples[0].tokens
+  assert.deepEqual(tokens.filter(token => token.target).map(token => token.text), ['post office'])
+  assert.deepEqual(tokens.filter(token => token.interactive).map(token => token.text), ['Visit', 'the', 'today'])
+  for (const [change, message] of [
+    [row => { row.target.end = 14 }, /whole target/],
+    [row => { row.text += ' Post Office.' }, /whole target/],
+    [row => {
+      row.text = 'Visit the post  office today.'
+      row.target.end++
+    }, /whole target/],
+    [row => row.lookups.push({ start: 15, end: 21, gloss: 'A building.' }), /target lookup/],
+    [row => row.lookups.pop(), /missing lookup at 22/],
+    [row => { row.lookups[0].gloss = 'Go to the POST OFFICE.' }, /revealing English gloss/]
+  ]) {
+    const copy = structuredClone(content)
+    change(copy.examples[0])
+    const { errors } = validateContentPackage(copy)
+    assert.ok(errors.some(error => error.includes('b05-e0') && message.test(error)), String(change))
+  }
+})
+
+test('ordinary internal spaces attach to adjacent blocks and survive the order check', () => {
+  passes(packageWithForm('ZIP code', ['ZIP', ' code']))
+  const content = packageWithForm('post office', ['post ', 'of', 'fice'])
+  const card = content.cards[4]
+  card.candidates = ['fice', 'post ', 'eep', 'of', 'ch'].map((text, i) => ({ id: 't' + i, text }))
+  passes(content)
+  card.candidates.push(card.candidates.shift())
+  assert.match(validateContentPackage(content).errors.join('\n'), /order reveals/)
+})
+
+test('reject whitespace-only blocks, extra spaces and whitespace disguising a whole answer', () => {
+  for (const [text, blocks] of [
+    ['post office', ['post', ' ', 'office']],
+    ['post  office', ['post ', ' office']],
+    ['post\toffice', ['post\t', 'office']],
+    [' post office', [' post ', 'office']],
+    ['post office ', ['post ', 'office ']]
+  ]) {
+    const { errors } = validateContentPackage(packageWithForm(text, blocks))
+    assert.match(errors.join('\n'), /plans\/p03.*spelling the registered form/)
+  }
+  blocked(c => { c.plans[0].distractors = [' SHIP'] }, /reveals/, 'q03')
 })
 
 test('the pool cannot reveal the answer in another case or an alternative split', () => {
