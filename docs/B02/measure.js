@@ -11,6 +11,8 @@ const { performance } = require('node:perf_hooks')
 
 const { selectMedia } = require('../../scripts/word-atlas/media')
 
+const ATLAS_SHA256 = Object.freeze(require('./atlas-sha256.json'))
+
 const SAMPLES = [
   ['e1', 'f1', 'durable', 'These durable boots survived five winters.'],
   ['e2', 'f2', 'colored', 'Mia colored the map blue.'],
@@ -63,29 +65,28 @@ async function load(file, digest, download) {
   return { hit, ms: +(performance.now() - start).toFixed(3) }
 }
 
+// Pin the inputs outside the directory being measured, and consume the same
+// bytes that passed verification. An upstream manifest is neither needed nor trusted.
+function readAtlasFile(root, path) {
+  assert.ok(Object.hasOwn(ATLAS_SHA256, path), 'Unpinned atlas path: ' + path)
+  const data = fs.readFileSync(join(root, path))
+  assert.equal(hash(data), ATLAS_SHA256[path], 'Atlas checksum mismatch: ' + path)
+  return data
+}
+
 function atlasClips(root) {
-  const read = path => fs.readFileSync(join(root, path))
-  const entries = JSON.parse(read('data/word-atlas.json'))
-  const manifest = JSON.parse(read('PUBLIC_MANIFEST.json'))
-  const digests = new Map(manifest.items.map(item => [item.path, item.sha256]))
-  const files = new Set()
+  const files = new Map(Object.keys(ATLAS_SHA256).map(path => [path, readAtlasFile(root, path)]))
+  const entries = JSON.parse(files.get('data/word-atlas.json'))
   const rows = []
   for (const id of ['durable', 'coloured', 'read', 'ship', 'colour']) {
     const entry = entries.find(row => row.id === id)
     const sentence = entry.ex[id === 'colour' ? 1 : 0].en
-    for (const dir of ['us', 'uk', 'ex', 'ex2']) {
-      const path = `public/atlas/audio/${dir}/${id}.mp3`
-      if (fs.existsSync(join(root, path))) {
-        assert.equal(hash(read(path)), digests.get(path), path)
-        files.add(path)
-      }
-    }
     const ipa = { us: entry.us, uk: entry.uk }
     const selected = selectMedia(entry, { form: entry.w, sentence, ipa }, files)
     for (const [kind, clip] of Object.entries(selected)) {
       assert.ok(clip, `No matching ${kind} for ${id}`)
       const text = kind === 'word' ? entry.w : sentence
-      rows.push([`${id}-${kind}-${clip.accent}`, text, read(clip.path)])
+      rows.push([`${id}-${kind}-${clip.accent}`, text, files.get(clip.path)])
     }
   }
   return rows
@@ -168,4 +169,4 @@ if (require.main === module) {
   measure(dir, mode === '--atlas' ? root : null).finally(() => fs.rmSync(dir, { recursive: true, force: true }))
 }
 
-module.exports = { clips, hash, load }
+module.exports = { clips, hash, load, readAtlasFile }

@@ -55,7 +55,7 @@ const { word, sentence } = selectMedia(entry, target, files)
 
 ## Word Atlas 原音实测
 
-在有 Node.js 和 FFmpeg 的机器上，把 `ATLAS_ROOT` 指向该版本解包目录（含 `data/`、`public/atlas/audio/` 和 `PUBLIC_MANIFEST.json`），执行以下命令。可加 `--listen` 在装有 `afplay` 的 Mac 上播放。脚本只核对样本音频摘要，源版本与词库文本需另行校验。
+在有 Node.js 和 FFmpeg 的机器上，把 `ATLAS_ROOT` 指向该版本的本地安装目录或解包目录（含 `data/word-atlas.json` 和 `public/atlas/audio/`）。脚本使用[固定摘要](atlas-sha256.json)核验词库全文和本次使用的十份录音，直接处理通过校验的字节。摘要来自固定提交 `a921543` 的实际文件，独立于被测目录。上游 `PUBLIC_MANIFEST.json` 部分记录过期，复测不依赖该文件。缺失或不一致会中止测量。可加 `--listen` 在装有 `afplay` 的 Mac 上播放。
 
 ```sh
 node --test test/wordAtlasMedia.test.js test/mediaProbe.test.js
