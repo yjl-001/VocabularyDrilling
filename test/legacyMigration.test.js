@@ -95,13 +95,19 @@ test('progress alone restores 24 historical answers and position without fabrica
   }
 })
 
-test('an actual sample restart keeps two identical submissions, a skip then answer and both lookup locations', () => {
-  const { storage, data, store, open } = setup()
+function samplePage(storage) {
   let page
   global.wx = storage
   global.Page = definition => { page = definition }
+  delete require.cache[require.resolve('../pages/feed/feed')]
   require('../pages/feed/feed')
   page.setData = changes => Object.assign(page.data, changes)
+  return page
+}
+
+test('an actual sample restart keeps two identical submissions, a skip then answer and both lookup locations', () => {
+  const { storage, data, store, open } = setup()
+  const page = samplePage(storage)
   const select = () => page.onAnswer({ currentTarget: { dataset: { card: 'durable-1', option: 1 } } })
   page.onLoad()
   page.onSwiperChange({ detail: { current: 1 } })
@@ -251,4 +257,80 @@ test('distinct earlier and current choices are not merged when the event log has
   assert.equal(latest.attempt.selected, 1)
   assert.deepEqual(latest.queries, [])
   assert.equal(store.stats().correct, 1)
+})
+
+for (const [skipFirst, skipSecond] of [[false, false], [false, true], [true, false], [true, true]]) {
+  test(`a missing restart view preserves both rounds once (skip first: ${skipFirst}, second: ${skipSecond})`, () => {
+    const { storage, data, store, open } = setup()
+    const page = samplePage(storage)
+    function play(count, skip, option) {
+      for (let i = 0; i < count; i++) {
+        page.onSwiperChange({ detail: { current: i } })
+        if (i !== 0 || !skip) {
+          page.onAnswer({ currentTarget: { dataset: { card: cards[i].cardId, option } } })
+        }
+      }
+    }
+    page.onLoad()
+    play(24, skipFirst, 1)
+    const write = storage.setStorageSync
+    storage.setStorageSync = (key, value) => {
+      if (key === EVENTS && value.at(-1).type === 'card_view') throw new Error('dropped restart event')
+      write(key, value)
+    }
+    page.restartSample()
+    storage.setStorageSync = write
+    page.onTokenTap({ currentTarget: { dataset: { word: 'the', gloss: glosses.the, card: 'durable-1' } } })
+    play(2, skipSecond, 0)
+    const events = data.get(EVENTS)
+    assert.equal(events.filter(e => e.type === 'card_view').length, 25)
+    assert.equal(events.filter(e => e.type === 'answer_submit').length, 26 - skipFirst - skipSecond)
+    store.migrateLegacySample()
+    assert.equal(open().stats().submitted, events.filter(e => e.type === 'answer_submit').length)
+    assert.equal(open().stats().skipped, events.filter(e => e.type === 'card_skip').length)
+    assert.equal(open().stats().exposures, 26)
+    const durable = open().history().filter(record => record.question.cardId === 'durable-1')
+    assert.equal(durable.length, 2)
+    const latest = durable.find(record => record.exposedAt === null)
+    assert.equal(latest.queries.length, 1)
+    assert.equal(latest.attempt?.selected, skipSecond ? undefined : 0)
+    assert.equal(latest.legacy.skipped, skipSecond ? true : null)
+  })
+}
+
+test('a damaged commit count can only be repaired against the exact preserved source', () => {
+  const { storage, data, store, open } = setup(one, [tap])
+  const write = storage.setStorageSync
+  const newer = store.expose('newer', content, 'q1')
+  storage.setStorageSync = (key, value) => {
+    if (key.endsWith(':commit')) value.data.count++
+    write(key, value)
+  }
+  assert.throws(() => store.migrateLegacySample(), /Unreadable legacy snapshot/)
+  storage.setStorageSync = write
+  const damaged = structuredClone(data)
+  assert.deepEqual(data.get(PROGRESS), one)
+  assert.deepEqual(data.get(EVENTS), [tap])
+  assert.deepEqual(open().getInstance('newer'), newer)
+  data.set(PROGRESS, { ...one, current: 1 })
+  assert.throws(() => open().migrateLegacySample(), /Unreadable legacy snapshot/)
+  data.set(PROGRESS, one)
+  assert.deepEqual(data, damaged)
+  const writes = []
+  storage.setStorageSync = (key, value) => {
+    writes.push(key)
+    write(key, value)
+  }
+  open().migrateLegacySample()
+  assert.equal(writes.length, 1)
+  assert.ok(writes[0].endsWith(':commit'))
+  assert.equal(open().migrateLegacySample(), 'already-migrated')
+  assert.equal(open().stats().submitted, 1)
+  const imported = open().history().find(row => row.legacy)
+  store.setQueryPending(imported.instanceId, '0', false)
+  data.get(writes[0]).data.count++
+  open().migrateLegacySample()
+  assert.equal(open().getInstance(imported.instanceId).queries[0].pending, false)
+  assert.equal(open().stats().submitted, 1)
+  assert.deepEqual(open().getInstance('newer'), newer)
 })
