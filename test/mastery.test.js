@@ -36,6 +36,7 @@ function setup() {
     const candidates = ['or', 'ar', 'col', 'our'].map(text => ({ id: text, text }))
     if (data.size % 2) candidates.reverse()
     records.expose(id, deck, card.id, spelling ? candidates : [])
+    if (action === 'defer') return records.getInstance(id)
     if (action === 'skip') return records.skip(id)
     if (action) records[action](id)
     if (kind === 'listenSpell' || kind === 'listenChoice') {
@@ -322,4 +323,18 @@ test('after missing all four contexts, four intervening cards are too few but fi
     assert.equal(result.usage, null)
     assert.equal(result.masteredAt, null)
   }
+})
+
+test('a late miss on a previous card cannot retroactively invalidate a spaced retry', () => {
+  const { answer, history, open } = setup()
+  const packages = [release(['a', 'b'])]
+  answer('definition', 'a', 0, { correct: false })
+  const pending = answer('definition', 'b', 1, { action: 'defer' })
+  intervening(answer, 8)
+  const retry = answer('definition', 'a', 10)
+  const before = replay(history(), packages)
+  assert.equal(before.meaning.instanceId, retry.instanceId)
+  intervening(answer, 1, 11)
+  open().submit(pending.instanceId, { correct: false, optionId: 'o2' })
+  assert.deepEqual(replay(history(), packages), before)
 })
