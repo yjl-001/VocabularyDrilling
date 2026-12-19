@@ -28,7 +28,7 @@ function session(options = {}) {
     setStorageSync: (key, value) => data.set(key, value),
     getStorageInfoSync: () => ({ keys: [...data.keys()] })
   }
-  const open = () => createLearningRecords(storage, () => time)
+  const open = at => createLearningRecords(storage, () => at ?? time)
   const records = open()
   function answer(kind, contextId, {
     senseId = 's2', at = time + 1, version = 'strict', correct = true, action,
@@ -50,6 +50,9 @@ function session(options = {}) {
     records.expose(id, deck, card.id, spelling ? blocks : [])
     if (action === 'skip') return records.skip(id)
     if (action === 'hint' || action === 'reveal') records[action](id)
+    if (action === 'word' || action === 'wordFailed') {
+      records.audio(id, { playbackId: 'w', kind: 'word', exampleId: example.id, played: action === 'word' })
+    }
     if (kind === 'listenChoice' || kind === 'listenSpell') {
       records.audio(id, { playbackId: 'p', kind: 'sentence', exampleId: example.id, played: action !== 'fail' })
       if (action === 'fail') return records.getInstance(id)
@@ -110,10 +113,41 @@ test('only correct unassisted formal spell practice with distinct blocks qualifi
   assert.deepEqual(state().missing, ALL)
 })
 
-test('the first submitted practice stays immutable on replay, with feedback audio allowed', () => {
+test('A02 freezes word assistance on spell at submission, including same-millisecond playback', () => {
+  const { answer, state } = session()
+  const assisted = answer('spell', 'a', { action: 'word', at: 10 })
+  assert.equal(assisted.audio[0].at, assisted.attempt.submittedAt)
+  assert.equal(state().stage, 'seen')
+  assert.equal(assisted.attempt.wordPlayed, true)
+  const failed = answer('spell', 'b', { action: 'wordFailed' })
+  assert.equal(failed.attempt.wordPlayed, false)
+  assert.equal(state().stage, 'canSpell')
+  for (const kind of ['definition', 'synonym', 'cloze', 'listenChoice', 'listenSpell']) {
+    assert.equal('wordPlayed' in answer(kind, kind, { action: 'word' }).attempt, false)
+  }
+})
+
+test('word feedback after clock rollback cannot change a silent submission or an older saved attempt', () => {
+  for (const old of [false, true]) {
+    const { answer, open, state, data } = session()
+    const { instanceId } = answer('spell', 'a', { at: 10 })
+    if (old) delete [...data.values()][0].data.attempt.wordPlayed
+    const before = open().getInstance(instanceId)
+    const earned = state()
+    assert.equal(earned.stage, 'canSpell')
+    for (const at of [10, 9]) {
+      open(at).audio(instanceId, { playbackId: String(at), kind: 'word', exampleId: 'ex-a', played: true })
+      assert.deepEqual(state(), earned)
+      assert.deepEqual(open().getInstance(instanceId).attempt, before.attempt)
+    }
+  }
+})
+
+test('older spell records without the frozen flag retain their previous playback interpretation', () => {
   const { answer } = session()
   const practice = answer('spell', 'a', { at: 10 })
   const submitted = { ...practice, attempt: { ...practice.attempt, submittedAt: 12 } }
+  delete submitted.attempt.wordPlayed
   const missed = { ...practice, attempt: { ...practice.attempt, correct: false } }
   const withWord = at => ({
     ...submitted, audio: [{ kind: 'word', played: true, at, exampleId: practice.question.exampleIds[0] }]
@@ -122,6 +156,7 @@ test('the first submitted practice stays immutable on replay, with feedback audi
   assert.equal(stage([missed, submitted]), 'seen')
   assert.equal(stage([submitted, missed]), 'canSpell')
   assert.equal(stage([withWord(11)]), 'seen')
+  assert.equal(stage([withWord(12)]), 'canSpell')
   assert.equal(stage([withWord(13)]), 'canSpell')
 })
 
