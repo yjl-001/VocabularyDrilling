@@ -107,3 +107,11 @@ test('missing media, wrong license, swapped catalog and modified upstream data n
   assert.deepEqual(fs.readdirSync(output), ['version-one'])
   assert.equal(scan(target, catalog), 5)
 })
+
+test('direct DevTools packaging excludes the source library and its Node utilities', () => {
+  const { packOptions } = require('../project.config.json')
+  for (const value of ['content/word-atlas', 'scripts/word-atlas']) {
+    assert.ok(packOptions.ignore.some(rule => rule.type === 'folder' && rule.value === value))
+    assert.ok(!packOptions.include.some(rule => rule.value.startsWith(value)))
+  }
+})
