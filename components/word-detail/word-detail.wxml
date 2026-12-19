@@ -1,0 +1,29 @@
+<view wx:if="{{detail}}" class="shade" catchtap="close" catchtouchmove="stop">
+  <view class="sheet" catchtap="stop" aria-role="dialog" aria-label="Word meaning">
+    <view class="heading">
+      <text class="eyebrow">{{detail.fromOption ? 'IN THIS OPTION' : 'IN THIS SENTENCE'}}</text>
+      <button class="dismiss" aria-label="Close word meaning" catchtap="close">×</button>
+    </view>
+    <scroll-view class="reading" scroll-y>
+      <view class="entry">
+        <view class="term">
+          <text class="headword">{{detail.text}}</text>
+          <text wx:if="{{detail.pronunciation}}" class="pronunciation">{{detail.pronunciation}}</text>
+        </view>
+        <text class="definition">{{simple ? detail.simpler : detail.gloss}}</text>
+        <button wx:if="{{detail.simpler}}" class="toggle" catchtap="toggle">{{simple ? 'Show original wording' : 'Say it more simply'}}</button>
+        <view class="context" wx:if="{{detail.example || detail.picture}}">
+          <image wx:if="{{detail.picture && !failed}}" class="illustration" mode="aspectFit" webp
+            src="{{detail.picture.src}}" aria-label="{{detail.picture.alt}}"
+            data-sequence="{{sequence}}" binderror="imageFailed" />
+          <view class="example" wx:if="{{detail.example}}">
+            <text class="eyebrow">EXAMPLE</text>
+            <text class="sentence">{{detail.example.before}}<text class="focus">{{detail.example.word}}</text>{{detail.example.after}}</text>
+          </view>
+        </view>
+        <text wx:if="{{detail.picture}}" class="caption">{{failed ? detail.picture.alt : detail.picture.credit}}</text>
+      </view>
+    </scroll-view>
+    <button class="back" hover-class="pressed" catchtap="close">Back to card</button>
+  </view>
+</view>
