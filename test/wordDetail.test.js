@@ -162,3 +162,75 @@ test('D02 replaces a missing or failed required image once, with no grade or exp
   assert.equal(queue.length, 3)
   assert.deepEqual(records.stats(), { exposures: 0, submitted: 0, correct: 0, skipped: 0 })
 })
+
+test('D02 checks mandatory picture text for every masked prompt before exposure', () => {
+  const { content: identity } = require('./fixtures/identity')
+  for (const kind of ['cloze', 'listenChoice', 'spell', 'listenSpell']) {
+    for (const field of ['alt', 'credit']) {
+      for (const form of ['color', 'colour', 'COLORED']) {
+        const deck = structuredClone(identity)
+        const card = deck.cards[kind === 'spell' || kind === 'listenSpell' ? 1 : 0]
+        card.kind = kind
+        card.question.requiresImage = true
+        deck.images[0].path = '/swatches.webp'
+        const requests = []
+        const replace = event => requests.push(event)
+        if (kind !== 'listenSpell') {
+          const safe = prepareQuestionImage(deck, card.id, replace)
+          safe.loaded()
+          assert.equal(safe.status, 'ready')
+        }
+        if (field === 'alt') deck.images[0].alt = 'Red and blue are examples of a ' + form + '.'
+        else deck.sources[0].attribution = form + ' Studio'
+        const gate = prepareQuestionImage(deck, card.id, replace)
+        gate.loaded()
+        gate.failed()
+        assert.equal(gate.status, 'replace', [kind, field, form].join(' '))
+        assert.equal(gate.picture, null)
+        assert.deepEqual(requests, [{ cardId: card.id, reason: 'image-unavailable' }])
+      }
+    }
+  }
+})
+
+test('D02 chooses a safe example with the tapped form and its own pronunciation regardless of order', () => {
+  const { deck, open } = setup()
+  const expected = open()
+  deck.forms.push({ id: 'trips', wordId: 'travel', text: 'journeys', locale: 'en' })
+  const plural = {
+    id: 'lifetime', contextId: 'rail', text: 'Two train journeys can feel very different.', sourceId: 'original',
+    target: { formId: 'trips', start: 10, end: 18 }, wordAudioId: 'trips-audio', lookups: []
+  }
+  deck.audio.push({ ...deck.audio[0], id: 'trips-audio', exampleId: 'lifetime', formId: 'trips', ipa: '/ˈdʒɝːniz/' })
+  const silent = { ...deck.examples[1], id: 'silent', wordAudioId: null, text: 'Our train journey took a day.' }
+  deck.examples.unshift(plural, silent)
+  assert.deepEqual(open(), expected)
+  deck.examples.reverse()
+  assert.deepEqual(open(), expected)
+  deck.cards[0].question.options[0] = { id: 'calm', label: 'journeys', gloss: 'Trips.', senseId: 'travel-n' }
+  const option = open({ optionId: 'calm' })
+  assert.equal(option.example.word, 'journeys')
+  assert.equal(option.pronunciation, 'US /ˈdʒɝːniz/')
+})
+
+test('D02 excludes rejected examples and their resources and prefers approved examples', () => {
+  const { deck, open } = setup()
+  const example = deck.examples[1]
+  const reviewed = { ...example, id: 'reviewed', reviewStatus: 'approved', wordAudioId: 'reviewed-clip',
+    text: 'Our train journey lasted an hour.' }
+  deck.examples.push(reviewed)
+  deck.audio.push({ ...deck.audio[0], id: reviewed.wordAudioId, exampleId: reviewed.id })
+  assert.equal(open().example.after, ' lasted an hour.')
+  reviewed.reviewStatus = 'rejected'
+  assert.equal(open().example.after, ' through the Alps took six hours.')
+  for (const item of [example, deck.sources[0], deck.contexts[1], deck.forms[2]]) {
+    item.reviewStatus = 'rejected'
+    const detail = open()
+    assert.equal(detail.example, null)
+    assert.equal(detail.pronunciation, '')
+    delete item.reviewStatus
+  }
+  deck.sources[1].reviewStatus = 'rejected'
+  assert.equal(open().picture, null)
+  assert.equal(open().pronunciation, '')
+})
