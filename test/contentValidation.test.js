@@ -74,6 +74,16 @@ test('English fields reject missing text, placeholders and mixed language', () =
   blocked(c => { c.cards[1].question.options[1].gloss = '⚠️' }, /b05-q1.*gloss/)
 })
 
+test('explicit placeholder text is rejected without blocking regular English usage', () => {
+  const content = makePackage()
+  content.senses[0].definition = 'A placeholder marks where the name will appear.'
+  content.cards[0].question.explanation = 'The placeholder text shows where to type.'
+  passes(content)
+  for (const mark of ['[placeholder text]', 'PLACEHOLDER_TEXT', '{{placeholder definition}}']) {
+    blocked(c => { c.senses[0].definition = mark }, /w06\/senses\/s06.*definition/)
+  }
+})
+
 test('four distinct English options and a single answer key matching each masked target', () => {
   blocked(c => c.cards[0].question.options.pop(), /b05-q0.*four options/)
   blocked(c => { c.cards[1].question.options[0].label = '  MONTH ' }, /duplicate option label/)
@@ -101,6 +111,59 @@ test('registered variants, revisions, repeat counts, distractors and display ord
   passes(generated)
 })
 
+function packageWithForm(text, blocks) {
+  const content = makePackage('q03')
+  content.forms[0].text = text
+  content.words[0].lemma = text
+  content.plans[0].blocks = blocks
+  for (const example of content.examples) {
+    example.text = example.text.replace('ship', text)
+    example.target.end = example.target.start + text.length
+  }
+  for (const asset of content.audio) {
+    asset.form = text
+    asset.sentence = asset.sentence.replace('ship', text)
+  }
+  for (const card of content.cards) {
+    if (['cloze', 'listenChoice'].includes(card.kind)) card.question.options[0].label = text
+    delete card.candidates
+  }
+  return content
+}
+
+test('C02 plans retain case and attached internal hyphens or apostrophes', () => {
+  for (const [text, blocks] of [
+    ['well-known', ['well-', 'known']],
+    ['mother-in-law', ['mother', '-in-', 'law']],
+    ['O’Neil', ['O’', 'Neil']],
+    ["can't", ['can', "'t"]]
+  ]) {
+    passes(packageWithForm(text, blocks))
+  }
+  for (const [text, blocks] of [
+    ['Ship', ['sh', 'ip']],
+    ['well-known', ['well', '-', 'known']],
+    ['-ship', ['-sh', 'ip']],
+    ['sh--ip', ['sh-', '-ip']],
+    ['sh*ip', ['sh*', 'ip']],
+    ["can't", ['can', '’t']]
+  ]) {
+    const { errors } = validateContentPackage(packageWithForm(text, blocks))
+    assert.match(errors.join('\n'), /plans\/p03.*spelling the registered form/, text)
+  }
+  blocked(c => { c.plans[0].distractors = ['-'] }, /invalid distractors/)
+})
+
+test('the pool cannot reveal the answer in another case or an alternative split', () => {
+  blocked(c => { c.plans[0].distractors = ['SHIP'] }, /reveals/, 'q03')
+  blocked(c => {
+    c.plans[0].distractors = ['S', 'hip']
+    for (const card of c.cards.slice(4)) {
+      card.candidates = ['S', 'ip', 'hip', 'sh'].map((text, i) => ({ id: 't' + i, text }))
+    }
+  }, /order reveals/, 'q03')
+})
+
 test('count playable contexts, independent dimensions and different listening examples', () => {
   blocked(c => c.cards.splice(0, 1), /expected 4 distinct playable contexts, found 3/)
   blocked(c => c.contexts.push({ id: 'orphan', senseId: 's06', scene: 'At work' }), /orphan.*no card/)
@@ -125,6 +188,20 @@ function exemptPackage() {
   })
   content.cards.splice(4)
   return content
+}
+
+for (const field of ['policy.reviews', 'spellingPolicies', 'policy.senseForms']) {
+  test('exemptions reject conflicting contentVersion on ' + field, () => {
+    const content = exemptPackage()
+    const [row] = field === 'spellingPolicies' ? content.spellingPolicies : content.policy[field.split('.')[1]]
+    row.contentVersion = content.contentVersion
+    passes(content)
+    row.contentVersion = 'stale'
+    for (const mode of ['draft', 'release']) {
+      const { errors } = validateContentPackage(content, { mode })
+      assert.ok(errors.some(message => message.includes(field) && message.includes('contentVersion')))
+    }
+  })
 }
 
 test('approved exemption remains local to the sense, and the runtime snapshot must match B03', () => {

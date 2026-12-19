@@ -24,11 +24,11 @@ const { errors, warnings } = validateContentPackage(content, { mode: 'draft' })
 | 来源和审核 | `sources` 必须列出 `entryId`、`license`、`attribution`。词义、例句、拆分、题卡、音频及图片均通过 `sourceId` 引用来源。上述六类记录和来源本身在正式包中都需 `reviewStatus: 'approved'` 和可追溯的 `reviewId`。词义审核覆盖场景，例句审核覆盖点词，题卡审核覆盖选项与反馈。若额外保存 `contentVersion`，须与外层版本一致。 |
 | 英文与点词 | 检查 `definition`、可选的 `simplerDefinition`、`scene`、例句、释义、题卡的 `question.explanation`、选项文本及释义、可选的 `feedback`、图片替代文字。按 C01 分词，位置为 UTF-16 起始偏移到不含末位的结束偏移。目标词形仅出现一次，其余可点词逐个绑定英文释义。相邻释义或其他词形不得泄露目标。 |
 | 选择题 | 四个卡内唯一选项 ID、四个不同的非空英文标签和一个 `correctOptionId`。挖空和听音选词的正确标签要匹配实际目标词形。 |
-| 拼词 | `acceptedAnswers` 逐项绑定同义词形和拆分版本，必须包含例句的实际词形。每个词形一份拆分，至少两个小写字母块，拼接精确匹配并有独立干扰项。多个答案共用候选池，同一块的数量按各答案所需份数的最大值取。可省略展示顺序。提供 B03 固定样例 `card.candidates` 时还检查块数量、独立 ID、无额外标记和顺序防泄题。 |
+| 拼词 | `acceptedAnswers` 逐项绑定同义词形和拆分版本，必须包含例句的实际词形。每个词形一份拆分，至少两个字母块，拼接时逐字匹配原词形和大小写，并有独立干扰项。词内连字符和直、弯撇号可以附在字母块上，如 `well-` 与 `known`。标点不可单独成块。多个答案共用候选池，同一块的数量按各答案所需份数的最大值取。可省略展示顺序。提供 B03 固定样例 `card.candidates` 时还检查块数量、独立 ID、无额外标记和顺序防泄题。即使忽略大小写、跳过部分块、改用其他拆法，展示顺序也不能直接读出答案。 |
 | 语境 | 主要义至少四个、扩展义至少两个有题有句的不同语境。同义重复句、同句改题都不能补数。理解与应用必须可在不同语境达标。非免拼义需要两条可分别验证的听音拼词例句，取每张卡的首个例句。 |
 | 媒体 | 两种音频各有独立 ID，双向核对例句、实际词形和类型。沿用 [B02 听审字段](../B02/README.md) `form`、`sentence`、`accent`（`us` 或 `uk`）、`ipa` 和 `path`。同口音下词音与句音读音应一致。不同句可共用同词形、同口音、同读音的词音路径。图片可选，提供时核对 `senseId`、`imageId`、`alt` 和 `path`。路径相对于素材根目录。 |
 
-按 [B03 校准记录](../B03.md) 独立维护 `policy.senseForms` 与 `policy.reviews`。每个词义必须列全登记词形。缺少审校依据时保留拼写。仅当该义的全部词形通过免拼审核时，才免去两次音形验证。单字母无法拆分本身不会取得免拼资格。正式包另需逐义保存运行时 `spellingPolicies` 数组，每条的 `wordId`、`senseId`、`mode`、按登记顺序排列的 `reviewIds` 要与 [getSenseSpellingPolicy](../../lib/spellingPolicy.js) 一致。未免拼项的 `reviewIds` 为空数组。
+按 [B03 校准记录](../B03.md) 独立维护 `policy.senseForms` 与 `policy.reviews`。每个词义必须列全登记词形。缺少审校依据时保留拼写。仅当该义的全部词形通过免拼审核时，才免去两次音形验证。单字母无法拆分本身不会取得免拼资格。正式包另需逐义保存运行时 `spellingPolicies` 数组，每条的 `wordId`、`senseId`、`mode`、按登记顺序排列的 `reviewIds` 要与 [getSenseSpellingPolicy](../../lib/spellingPolicy.js) 一致。未免拼项的 `reviewIds` 为空数组。策略、词形清单、审核记录和运行时快照若显式声明 `contentVersion`，必须与包版本一致。
 
 草稿可报告覆盖不足、缺审核和待补音频。待补时省略对应的 `wordAudioId` 或 `sentenceAudioId`，并把同一例句的 `wordAudioPending` 或 `sentenceAudioPending` 设为 `true`。补齐后移除标记。无效的资源引用、答案、文本、字母块和审核冲突在两种模式下均会阻断。正式命令固定使用发布规则，不能通过输入 JSON 降级。
 
