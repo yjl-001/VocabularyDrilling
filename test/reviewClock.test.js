@@ -684,3 +684,136 @@ test('usage-only unseen contexts allow rotation before a spaced meaning retry', 
   assert.equal(state().masteredAt, at)
   assert.deepEqual(clock().snapshot().mastery.masteredSenseIds, ['s2'])
 })
+
+function pairingSession(cardIds, contexts = 'abcd') {
+  const session = setup({ ids: contexts, policies: [EXEMPT] })
+  session.deck.cards = session.deck.cards.filter(card => card.senseId !== 's2' || cardIds.includes(card.id))
+  return session
+}
+
+test('a meaning retry may pair with a later cloze even if the first cloze shares its context', () => {
+  const { solve, gap, records, show, plan, state, clock } = pairingSession(['ma', 'ua', 'ub', 'uc', 'ud'])
+  solve('ma')
+  gap()
+  records.skip(show('ub'))
+  gap()
+  solve('ua')
+  gap()
+  solve('uc')
+  gap()
+  solve('ud')
+  gap()
+  assert.equal(state().usage.contextId, 'a')
+  assert.deepEqual(plan().missing, ['meaning'])
+  assert.deepEqual(ids(plan()), ['ma'])
+  const at = solve('ma')
+  assert.equal(state().masteredAt, at)
+  assert.equal(state().usage.contextId, 'c')
+  assert.equal(state().meaning.contextId, 'a')
+  assert.deepEqual(clock().snapshot().mastery.masteredSenseIds, ['s2'])
+})
+
+test('a lone cloze sharing the first meaning can use a fresh alternative meaning', () => {
+  const { solve, gap, plan, state, show } = pairingSession(['ma', 'mb', 'mc', 'md', 'ub'])
+  solve('ma')
+  gap()
+  solve('mb')
+  gap()
+  assert.deepEqual(plan().missing, ['usage'])
+  assert.deepEqual(ids(plan()), ['mc', 'md'])
+  assert.throws(() => show('ub'), /eligible/)
+  solve('mc')
+  gap()
+  assert.equal(state().meaning.contextId, 'b')
+  assert.deepEqual(ids(plan()), ['ub'])
+  const at = solve('ub')
+  assert.equal(state().masteredAt, at)
+  assert.equal(state().meaning.contextId, 'c')
+  assert.equal(state().usage.contextId, 'b')
+})
+
+test('skipped and assisted rotations cannot pair a cloze with the same-context meaning', () => {
+  const { solve, gap, plan, state, show, answer, records } = pairingSession(['ma', 'ua', 'ub', 'uc', 'ud'])
+  solve('ma')
+  gap()
+  records.skip(show('ub'))
+  gap()
+  solve('ua')
+  gap()
+  records.skip(show('uc'))
+  gap()
+  const assisted = show('ud')
+  records.hint(assisted)
+  answer(assisted)
+  gap()
+  assert.ok(!ids(plan()).includes('ma'))
+  assert.throws(() => show('ma'), /eligible/)
+  assert.deepEqual(ids(plan()), ['ub', 'uc'])
+  solve('uc')
+  gap()
+  const at = solve('ma')
+  assert.equal(state().masteredAt, at)
+  assert.equal(state().usage.contextId, 'c')
+})
+
+test('optional unpaired contexts copy only C03-eligible answers and leave normal projections intact', () => {
+  const { solve, gap, plan, state, show, answer, records, deck, clock } =
+    pairingSession(['ma', 'mb', 'mc', 'md', 'ub'])
+  solve('ma')
+  gap()
+  solve('mb')
+  gap()
+  const assisted = show('mc')
+  records.reveal(assisted)
+  answer(assisted)
+  gap()
+  records.skip(show('md'))
+  gap()
+  assert.ok(!ids(plan()).includes('ub'))
+  solve('ub', true, true)
+  gap()
+  assert.equal(state().masteredAt, null)
+  const { mastery, minCardsByInstance } = clock().snapshot()
+  const options = { packages: [deck], minCardsByInstance }
+  const history = records.history()
+  assert.deepEqual(mastery, buildMastery(history, options))
+  assert.equal('unpairedContexts' in mastery, false)
+  const { unpairedContexts, ...projection } = buildMastery([...history].reverse(),
+    { ...options, includeUnpairedContexts: true })
+  assert.deepEqual(projection, mastery)
+  assert.deepEqual(unpairedContexts.get('s2'), { meaning: ['b'], usage: ['b'] })
+  unpairedContexts.get('s2').meaning.push('c')
+  assert.ok(!ids(plan()).includes('ub'))
+  const at = solve('mc')
+  assert.equal(state().masteredAt, at)
+  assert.equal(state().meaning.contextId, 'c')
+  assert.equal(state().usage.contextId, 'b')
+})
+
+test('all two- and four-context choice inventories with a valid pair can finish after any intro', () => {
+  for (const contexts of ['ab', 'abcd']) {
+    let layouts = [[]]
+    for (const id of contexts) {
+      const meaning = 'm' + id
+      const usage = 'u' + id
+      layouts = layouts.flatMap(cards => [[...cards, meaning], [...cards, usage], [...cards, meaning, usage]])
+    }
+    for (const cards of layouts) {
+      if (!cards.some(id => id.startsWith('u'))) continue
+      for (const intro of cards.filter(id => id.startsWith('m'))) {
+        const { solve, gap, plan, state } = pairingSession(cards, contexts)
+        const path = [intro]
+        solve(intro)
+        while (state().masteredAt === null && path.length <= contexts.length + 2) {
+          gap()
+          const [next] = ids(plan())
+          if (!next) break
+          solve(next)
+          path.push(next)
+        }
+        assert.notEqual(state().masteredAt, null, JSON.stringify({ cards, path }))
+        assert.notEqual(state().meaning.contextId, state().usage.contextId)
+      }
+    }
+  }
+})
