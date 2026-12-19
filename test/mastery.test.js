@@ -22,14 +22,14 @@ function setup() {
   const open = () => createLearningRecords(storage, () => time)
   const records = open()
   function answer(kind, contextId, at, {
-    correct = true, action, senseId = 's2', dimension = dimensions[kind],
+    correct = true, action, senseId = 's2', dimension = dimensions[kind], contentVersion = content.contentVersion,
     exampleIds = [contextId + '-example'], plays = [exampleIds[0]], exposedAt = at
   } = {}) {
     time = exposedAt
     const spelling = kind === 'listenSpell' || kind === 'spell'
     const card = { ...content.cards[spelling ? 1 : 0], kind, dimension, senseId, contextId, exampleIds }
     const deck = {
-      ...content, cards: [card], contexts: [{ id: contextId, senseId }],
+      ...content, contentVersion, cards: [card], contexts: [{ id: contextId, senseId }],
       examples: exampleIds.map(id => ({ id, contextId, target: { formId: senseId === 's1' ? 'f1' : 'f2' } }))
     }
     const id = String(data.size)
@@ -466,4 +466,139 @@ test('tied last exposures must all allow a retry, with no arbitrary ID-based gap
     assert.equal(replay([...records, eighth, overlapping], packages).meaning, null)
     assert.equal(replay([...records, eighth, retry], packages).meaning.instanceId, retry.instanceId)
   }
+})
+
+// These synthetic IDs exercise versioned policy snapshots, not decisions for
+// the sample vocabulary. The reviewed forms are aggregated before packaging.
+const exemption = { wordId: 'w2', senseId: 's2', mode: 'exempt', reviewIds: ['review-a', 'review-b'] }
+function basicRelease(contentVersion = content.contentVersion, spellingPolicies = [exemption]) {
+  return { ...release(['intro', 'usage', 'meaning', 'later'], contentVersion), spellingPolicies }
+}
+
+test('reviewed basic senses need exactly meaning and usage, in either order, without synthetic spelling', () => {
+  for (const usageFirst of [false, true]) {
+    const { answer, history } = setup()
+    answer('definition', 'intro', 0)
+    if (usageFirst) answer('cloze', 'usage', 1)
+    else answer('synonym', 'meaning', 1)
+    const options = { packages: [basicRelease()] }
+    assert.deepEqual(buildMastery(history(), options).masteredSenseIds, [])
+    if (usageFirst) answer('definition', 'meaning', 2)
+    else answer('cloze', 'usage', 2)
+    const after = buildMastery(history(), options)
+    assert.deepEqual(after.masteredSenseIds, ['s2'])
+    assert.deepEqual(after.everMasteredSenseIds, ['s2'])
+    const [state] = after.senses
+    assert.equal(state.soundFormRequired, false)
+    assert.equal(state.masteredAt, 2)
+    assert.equal(state.firstMasteredAt, 2)
+    assert.deepEqual(state.soundForm, [])
+    answer('listenSpell', 'later', 3)
+    answer('listenSpell', 'intro', DAY + 3, { correct: false })
+    assert.deepEqual(buildMastery(history(), options), after)
+    assert.deepEqual(buildMastery([...history().reverse(), ...history()], options), after)
+  }
+})
+
+test('exemption cannot bypass different contexts, assistance checks or exhausted-context spacing', () => {
+  const { answer, history } = setup()
+  const packages = [{ ...release(['a', 'b']), spellingPolicies: [exemption] }]
+  answer('definition', 'a', 0)
+  answer('synonym', 'b', 1)
+  answer('cloze', 'b', 2)
+  intervening(answer, 7, 3)
+  const retry = answer('definition', 'a', 11)
+  assert.equal(replay(history(), packages).masteredAt, null)
+  intervening(answer, 1, 10)
+  const records = history()
+  assert.equal(replay(records, packages).masteredAt, 11)
+  for (const flag of ['revealed', 'hinted']) {
+    const changed = structuredClone(records)
+    changed.find(row => row.instanceId === retry.instanceId).attempt[flag] = true
+    assert.equal(replay(changed, packages).masteredAt, null)
+  }
+})
+
+test('unreviewed, malformed, conflicting or unrelated policies keep all three requirements', () => {
+  const { answer, history } = setup()
+  answer('definition', 'intro', 0)
+  answer('synonym', 'meaning', 1)
+  answer('cloze', 'usage', 2)
+  const records = history()
+  for (const row of records) row.question.spellingPolicy = exemption
+  const expected = replay(records, [])
+  assert.equal(expected.soundFormRequired, true)
+  assert.equal(expected.masteredAt, null)
+  for (const packages of [
+    [basicRelease('newer')], [basicRelease(), basicRelease()],
+    [basicRelease(undefined, [exemption, { ...exemption, mode: 'required' }])],
+    [basicRelease(undefined, [exemption, exemption])],
+    [{ ...basicRelease(), contexts: null }],
+    ...[null, { mode: 'basic' }, { mode: 'unsplittable' }, { wordId: 'w1' }, { senseId: 's3' },
+      { reviewIds: [] }, { reviewIds: null }, { reviewIds: ['  '] }, { reviewIds: ['r', 3] }]
+      .map(patch => [basicRelease(undefined, [patch && { ...exemption, ...patch }])])
+  ]) assert.deepEqual(replay(records, packages), expected)
+  const mismatched = structuredClone(records)
+  mismatched.at(-1).question.wordId = 'w1'
+  assert.deepEqual(buildMastery(mismatched, { packages: [basicRelease()] }).masteredSenseIds, [])
+})
+
+test('only the displayed version changes the requirement, preserving evidence and the first mastery time', () => {
+  const { answer, history } = setup()
+  const packages = [basicRelease('basic'), basicRelease('strict', [])]
+  answer('definition', 'intro', 0)
+  answer('synonym', 'meaning', 1)
+  answer('cloze', 'usage', 2)
+  const original = replay(history(), packages)
+  assert.equal(original.masteredAt, null)
+  assert.equal(original.firstMasteredAt, null)
+  answer('cloze', 'later', 3, { contentVersion: 'basic', action: 'skip' })
+  const relaxed = replay(history(), packages)
+  assert.equal(relaxed.masteredAt, 3)
+  assert.equal(relaxed.firstMasteredAt, 3)
+  assert.deepEqual(relaxed.meaning, original.meaning)
+  assert.deepEqual(relaxed.usage, original.usage)
+  answer('definition', 'later', 4, { contentVersion: 'strict', action: 'defer' })
+  const strict = buildMastery(history(), { packages })
+  assert.deepEqual(strict.masteredSenseIds, [])
+  assert.deepEqual(strict.everMasteredSenseIds, ['s2'])
+  assert.equal(strict.senses[0].soundFormRequired, true)
+  answer('listenSpell', 'intro', 5, { contentVersion: 'strict' })
+  answer('listenSpell', 'usage', DAY + 5, { contentVersion: 'strict' })
+  const recovered = replay(history(), packages)
+  assert.equal(recovered.masteredAt, DAY + 5)
+  assert.equal(recovered.firstMasteredAt, 3)
+  assert.equal(recovered.soundForm.length, 2)
+  assert.deepEqual(replay(history().reverse(), packages), recovered)
+})
+
+test('late answers use their actual evidence without rolling back the current requirement', () => {
+  const { answer, history } = setup()
+  const packages = [basicRelease('basic'), basicRelease('strict', [])]
+  answer('definition', 'intro', 0)
+  answer('synonym', 'meaning', 1, { contentVersion: 'basic' })
+  answer('cloze', 'usage', 4, { contentVersion: 'basic', exposedAt: 2 })
+  answer('definition', 'later', 3, { contentVersion: 'strict', action: 'skip' })
+  assert.equal(replay(history(), packages).firstMasteredAt, null)
+  answer('listenSpell', 'intro', 7, { contentVersion: 'strict', exposedAt: 5, correct: false })
+  answer('definition', 'later', 6, { contentVersion: 'basic', action: 'skip' })
+  const result = replay(history(), packages)
+  assert.equal(result.masteredAt, 6)
+  assert.equal(result.firstMasteredAt, 6)
+  assert.equal(result.lastSoundError.submittedAt, 7)
+  assert.deepEqual(replay(history().reverse(), packages), result)
+})
+
+test('simultaneous cards with different requirements cannot relax the gate by key order', () => {
+  const { answer, history } = setup()
+  const packages = [basicRelease('basic')]
+  answer('definition', 'intro', 0)
+  answer('synonym', 'meaning', 1)
+  answer('cloze', 'usage', 2)
+  answer('definition', 'later', 3, { action: 'skip', contentVersion: 'basic' })
+  answer('definition', 'later', 3, { action: 'skip', contentVersion: 'other' })
+  const result = replay(history(), packages)
+  assert.equal(result.soundFormRequired, true)
+  assert.equal(result.firstMasteredAt, null)
+  assert.deepEqual(replay(history().reverse(), packages), result)
 })
