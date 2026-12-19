@@ -42,6 +42,18 @@ function sampleDeck(cardId) {
   })
 }
 
+function formDeck(blocks, distractors = ['ing', 'an']) {
+  const text = blocks.join('')
+  const deck = sampleDeck('q05')
+  deck.forms.find(form => form.id === 'f05').text = text
+  deck.examples[0].text = text
+  deck.examples[0].target.end = text.length
+  const plan = deck.plans.find(item => item.id === 'p05')
+  plan.blocks = blocks
+  plan.distractors = distractors
+  return deck
+}
+
 function select(session, ...texts) {
   for (const text of texts) {
     const tile = session.candidates.find(tile =>
@@ -172,18 +184,40 @@ test('hyphens and apostrophes stay attached to letters and are matched literally
     ["can't", ['can', "'t"]],
     ['can’t', ['can’', 't']]
   ]) {
-    const deck = sampleDeck('q05')
-    deck.forms.find(form => form.id === 'f05').text = text
-    deck.examples[0].text = text
-    deck.examples[0].target.end = text.length
-    const plan = deck.plans.find(item => item.id === 'p05')
-    plan.blocks = blocks
-    plan.distractors = ['ing', 'an']
-    const session = setup().open(deck)
+    const session = setup().open(formDeck(blocks))
     select(session, ...blocks)
     const result = session.submit()
     assert.equal(result.correct, true)
     assert.equal(result.feedback.selected.text, text)
+  }
+})
+
+test('registered word breaks are literal and may attach to either adjoining block', () => {
+  for (const blocks of [['post ', 'of', 'fice'], ['post', ' of', 'fice'], ['post of', 'fice']]) {
+    const session = setup().open(formDeck(blocks))
+    assert.ok(!visibleSpellings(session.candidates).includes('post office'))
+    select(session, ...blocks)
+    const result = session.submit()
+    assert.equal(result.correct, true)
+    assert.equal(result.feedback.selected.text, 'post office')
+    assert.deepEqual(result.feedback.expected.blocks, blocks)
+  }
+  const deck = formDeck(['post ', 'of', 'fice'], ['post', ' of'])
+  for (const blocks of [['post', 'of', 'fice'], ['post ', ' of', 'fice']]) {
+    const session = setup().open(deck)
+    select(session, ...blocks)
+    const result = session.submit()
+    assert.equal(result.correct, false)
+    assert.equal(result.feedback.selected.text, blocks.join(''))
+  }
+})
+
+test('reject isolated, repeated, nonstandard and outer spaces in spelling plans', () => {
+  for (const blocks of [
+    ['post', ' ', 'office'], ['post ', ' office'], ['post  ', 'office'],
+    [' post', ' office'], ['post ', 'office '], ['post\\t', 'office'], ['post\\u00a0', 'office']
+  ]) {
+    assert.throws(() => setup().open(formDeck(blocks)), /Invalid spelling plan/)
   }
 })
 
@@ -304,6 +338,60 @@ test('a second view cannot overwrite the first submission or show a stale select
   assert.equal(records.stats().submitted, 1)
 })
 
+test('every open view observes settlement before reading, editing or skipping, even without a draft', () => {
+  for (const skipped of [true, false]) {
+    const { open, records } = setup()
+    const deck = sampleDeck('q04')
+    const active = open(deck)
+    const otherViews = Array.from({ length: 8 }, () => open(deck))
+    const [status, feedback, selection, add, remove, undo, empty, skip] = otherViews
+    for (const view of [selection, remove, undo]) select(view, 'ma')
+    const unwanted = remove.selected[0].id
+    select(active, 'ba', 'na', 'na')
+    if (skipped) assert.equal(active.skip(), true)
+    else assert.equal(active.submit().correct, true)
+    assert.equal(status.closed, true)
+    assert.deepEqual(feedback.result, active.result)
+    assert.deepEqual(selection.selected, skipped ? [] : active.selected)
+    assert.equal(add.select(unwanted), false)
+    assert.equal(remove.remove(unwanted), false)
+    assert.equal(undo.undo(), false)
+    assert.equal(empty.submit(), null)
+    assert.equal(empty.closed, true)
+    assert.deepEqual(empty.result, active.result)
+    assert.equal(skip.skip(), false)
+    assert.equal(records.stats().submitted, skipped ? 0 : 1)
+  }
+})
+
+test('reopening tolerates reordered object keys but preserves example order, plan order and revision', () => {
+  const { open, storage, records } = setup()
+  const deck = structuredClone(content)
+  deck.examples.push({ ...deck.examples[2], id: 'extra' })
+  deck.cards[1].exampleIds.push('extra')
+  const first = open(deck)
+  play(records)
+  select(first, 'col', 'our')
+  const result = first.submit()
+  const key = storage.getStorageInfoSync().keys[0]
+  const row = storage.getStorageSync(key).data
+  const reverseKeys = object => Object.fromEntries(Object.entries(object).reverse())
+  row.question = reverseKeys(row.question)
+  row.question.plans = row.question.plans.map(reverseKeys)
+  assert.deepEqual(open(deck).result, result)
+  const ref = structuredClone(row.question)
+  for (const change of [
+    question => question.plans.reverse(),
+    question => question.exampleIds.reverse(),
+    question => { question.plans[0].planVersion++ },
+    question => { question.questionVersion++ }
+  ]) {
+    row.question = structuredClone(ref)
+    change(row.question)
+    assert.throws(() => open(deck), /Mismatched spelling instance/)
+  }
+})
+
 test('failed writes are retriable and a reopened card preserves the first order and grade', () => {
   const { open, records, storage } = setup()
   const first = open()
@@ -340,7 +428,8 @@ test('reject invalid references, impossible displays and pools that expose compl
     plan => { plan.distractors.push('jump') },
     plan => { plan.distractors.push('jumped') },
     plan => { plan.distractors.push('Jumped') },
-    plan => { plan.distractors.push(' ed') },
+    plan => { plan.distractors.push('  ed') },
+    plan => { plan.distractors.push(' jumped') },
     plan => { plan.distractors.push('-') },
     plan => { plan.distractors.push('e--d') },
     plan => { plan.distractors.push('e!') }
