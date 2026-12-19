@@ -9,6 +9,8 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { performance } = require('node:perf_hooks')
 
+const { selectMedia } = require('../../scripts/word-atlas/media')
+
 const SAMPLES = [
   ['e1', 'f1', 'durable', 'These durable boots survived five winters.'],
   ['e2', 'f2', 'colored', 'Mia colored the map blue.'],
@@ -61,10 +63,39 @@ async function load(file, digest, download) {
   return { hit, ms: +(performance.now() - start).toFixed(3) }
 }
 
-async function measure(dir) {
+function atlasClips(root) {
+  const read = path => fs.readFileSync(join(root, path))
+  const entries = JSON.parse(read('data/word-atlas.json'))
+  const manifest = JSON.parse(read('PUBLIC_MANIFEST.json'))
+  const digests = new Map(manifest.items.map(item => [item.path, item.sha256]))
+  const files = new Set()
+  const rows = []
+  for (const id of ['durable', 'coloured', 'read', 'ship', 'colour']) {
+    const entry = entries.find(row => row.id === id)
+    const sentence = entry.ex[id === 'colour' ? 1 : 0].en
+    for (const dir of ['us', 'uk', 'ex', 'ex2']) {
+      const path = `public/atlas/audio/${dir}/${id}.mp3`
+      if (fs.existsSync(join(root, path))) {
+        assert.equal(hash(read(path)), digests.get(path), path)
+        files.add(path)
+      }
+    }
+    const ipa = { us: entry.us, uk: entry.uk }
+    const selected = selectMedia(entry, { form: entry.w, sentence, ipa }, files)
+    for (const [kind, clip] of Object.entries(selected)) {
+      assert.ok(clip, `No matching ${kind} for ${id}`)
+      const text = kind === 'word' ? entry.w : sentence
+      rows.push([`${id}-${kind}-${clip.accent}`, text, read(clip.path)])
+    }
+  }
+  return rows
+}
+
+async function measure(dir, atlasRoot) {
   const sources = new Map()
-  const rows = clips(SAMPLES).map(([id, text]) => {
-    const audio = synthesize(dir, id, text)
+  const inputs = atlasRoot ? atlasClips(atlasRoot) :
+    clips(SAMPLES).map(([id, text]) => [id, text, synthesize(dir, id, text)])
+  const rows = inputs.map(([id, text, audio]) => {
     sources.set('/' + id, audio)
     return { id, chars: text.length, bytes: audio.length, digest: hash(audio) }
   })
@@ -112,7 +143,12 @@ async function measure(dir) {
   for (const row of [missing, broken]) {
     await assert.rejects(retrieve(row), error => ['ECONNREFUSED', 'ECONNRESET'].includes(error.cause?.code))
   }
-  // Detect a heteronym without relying on a transcript that spells both readings alike.
+  const readControls = atlasRoot ? undefined : compareRead(dir, sources)
+  console.log(JSON.stringify({ requests, offlineRejected: [missing.id, broken.id], readControls, rows }, null, 2))
+}
+
+// Detect a heteronym without relying on a transcript that spells both readings alike.
+function compareRead(dir, sources) {
   const readControls = {}
   for (const alternate of ['reed', 'red']) {
     for (const kind of ['word', 'sentence']) {
@@ -121,12 +157,15 @@ async function measure(dir) {
       readControls[id] = synthesize(dir, id, text).equals(sources.get('/b02-v1-e5-f5-' + kind))
     }
   }
-  console.log(JSON.stringify({ requests, offlineRejected: [missing.id, broken.id], readControls, rows }, null, 2))
+  return readControls
 }
 
 if (require.main === module) {
+  const [, , mode, root] = process.argv
+  assert.ok(mode === '--samantha' || (mode === '--atlas' && root && !root.startsWith('--')),
+    'Choose --atlas <source-directory> or --samantha')
   const dir = fs.mkdtempSync(join(tmpdir(), 'b02-'))
-  measure(dir).finally(() => fs.rmSync(dir, { recursive: true, force: true }))
+  measure(dir, mode === '--atlas' ? root : null).finally(() => fs.rmSync(dir, { recursive: true, force: true }))
 }
 
 module.exports = { clips, hash, load }
