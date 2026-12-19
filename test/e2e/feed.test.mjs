@@ -6,45 +6,98 @@ import { fileURLToPath } from 'node:url'
 import { Launcher } from '@weapp-vite/miniprogram-automator'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const projectPath = path.join(root, 'dist/miniprogram')
+const projectPath = path.join(root, 'dist/feed-e2e')
 const cliPath = process.env.MINIPROGRAM_CLI_PATH || '/Applications/wechatwebdevtools.app/Contents/MacOS/cli'
+const headless = process.env.WEAPP_VITE_AUTOMATOR_RUNTIME_PROVIDER === 'headless'
 
-test('feed renders, accepts an answer, and opens attribution in WeChat DevTools', { timeout: 120_000 }, async () => {
-  if (!fs.existsSync(cliPath)) {
-    throw new Error(`WeChat DevTools CLI not found at ${cliPath}; set MINIPROGRAM_CLI_PATH`)
+// Isolate even the initial page load, before the automator can send commands.
+// Never clear or modify a developer's saved progress or DevTools settings.
+function prepareProject() {
+  fs.cpSync(path.join(root, 'dist/miniprogram'), projectPath, { recursive: true })
+  const source = path.join(projectPath, 'pages/feed/feed.js')
+  const code = fs.readFileSync(source, 'utf8')
+  assert.match(code, /createFeed\(wx\)/)
+  fs.writeFileSync(source, code.replace('createFeed(wx)', "createFeed(require('./memory'))"))
+  fs.writeFileSync(path.join(projectPath, 'pages/feed/memory.js'), `
+    const data = new Map()
+    module.exports = {
+      getStorageSync: key => data.get(key),
+      setStorageSync: (key, value) => data.set(key, value),
+      getStorageInfoSync: () => ({ keys: Array.from(data.keys()) })
+    }
+  `)
+  if (headless) {
+    fs.writeFileSync(path.join(projectPath, 'project.config.json'),
+      JSON.stringify({ appid: 'touristappid', miniprogramRoot: './' }))
   }
-  let miniProgram
+}
+
+test('English choices, lookups, review and resume in the built feed', { timeout: 150_000 }, async () => {
+  if (!headless && !fs.existsSync(cliPath)) throw new Error('Set MINIPROGRAM_CLI_PATH to the WeChat DevTools CLI.')
+  prepareProject()
+  const miniProgram = await new Launcher().launch({
+    platform: 'wechat', cliPath, projectPath, timeout: 90_000
+  })
   try {
-    miniProgram = await new Launcher().launch({
-      platform: 'wechat',
-      cliPath,
-      projectPath,
-      timeout: 90_000
-    })
-  } catch (error) {
-    throw new Error('Unable to start WeChat DevTools automation. Enable Service Port in Settings → Security Settings, then retry.', { cause: error })
-  }
-  try {
-    const page = await miniProgram.reLaunch('/pages/feed/feed')
-    await page.callMethod('restartSample')
+    const page = await miniProgram.currentPage()
+    const snapshot = async name => {
+      if (process.env.D01_SCREENSHOTS !== '1' || headless) return
+      const dir = path.join(root, 'docs/D01')
+      fs.mkdirSync(dir, { recursive: true })
+      await miniProgram.screenshot({ path: path.join(dir, name + '.png') })
+    }
+    const wait = predicate => page.waitFor(async () => predicate(await page.data()))
+    const swipe = async current => {
+      if (headless) await page.callMethod('onSwiperChange', { detail: { current } })
+      else await (await page.$('swiper')).swipeTo(current)
+      await wait(data => data.current === current)
+    }
+    await wait(data => data.cards?.length === 24 || data.error)
     const before = await page.data()
-    assert.equal(before.cards.length, 24)
-    assert.equal(before.cards[0].answered, false)
+    assert.equal(before.error, '')
+    assert.equal(before.current, 0)
+    assert.equal(before.cards[0].kind, 'definition')
+    await snapshot('meaning')
+    await (await page.$$('.active .word'))[1].tap()
+    await wait(data => data.tip?.word === 'boots')
+    await snapshot('lookup')
+    await (await page.$('.tip-close')).tap()
+    await wait(data => data.tip === null)
 
-    const options = await page.$$('.option-list .option')
-    assert.ok(options.length >= 4)
-    await options[before.cards[0].answerIndex].tap()
-    await page.waitFor(async () => (await page.data()).cards[0].answered)
-    const after = await page.data()
-    assert.equal(after.cards[0].answered, true)
-    assert.equal(after.cards[0].correct, true)
+    const answers = await page.$$('.active .answer')
+    assert.equal(answers.length, 4)
+    await answers[0].tap()
+    await wait(data => data.cards[0].answered)
+    assert.equal((await page.data()).cards[0].correct, false)
+    await snapshot('feedback')
 
-    const sourceLink = await page.$('.source-link')
-    assert.ok(sourceLink)
-    await sourceLink.tap()
-    await page.waitFor(async () => (await miniProgram.currentPage()).path === 'pages/sources/sources')
-    const sources = await miniProgram.currentPage()
-    assert.equal(sources.path, 'pages/sources/sources')
+    await swipe(1)
+    await snapshot('synonym')
+    await (await page.$('.active .lookup')).tap()
+    await wait(data => data.tip?.word === 'obvious')
+    await (await page.$('.tip-close')).tap()
+    await wait(data => data.tip === null)
+    assert.equal((await page.data()).cards[1].answered, false)
+    await swipe(2)
+    await swipe(1)
+    assert.equal((await page.data()).cards[1].skipped, true)
+    await (await page.$('.active .reveal')).tap()
+    await wait(data => data.cards[1].revealed)
+    await swipe(0)
+    assert.equal((await page.data()).cards[0].options[0].state, 'wrong')
+    await swipe(12)
+    assert.equal((await page.data()).cards[12].kind, 'cloze')
+    assert.equal((await page.$$('.active .lookup')).length, 0)
+    await snapshot('cloze')
+    await (await page.$$('.active .answer'))[2].tap()
+    await wait(data => data.cards[12].correct === true)
+    assert.equal((await page.data()).cards[12].feedback.word, 'durable')
+    await snapshot('completed')
+    const resumed = await miniProgram.reLaunch('/pages/feed/feed')
+    await resumed.waitFor(async () => (await resumed.data()).current === 13)
+    assert.equal((await resumed.data()).cards[0].correct, false)
+    await (await resumed.$('.source-link')).tap()
+    await resumed.waitFor(async () => (await miniProgram.currentPage()).path === 'pages/sources/sources')
   } finally {
     await miniProgram.close()
   }
