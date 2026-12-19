@@ -334,3 +334,163 @@ test('a damaged commit count can only be repaired against the exact preserved so
   assert.equal(open().stats().submitted, 1)
   assert.deepEqual(open().getInstance('newer'), newer)
 })
+
+function completeDeck(storage) {
+  const page = samplePage(storage)
+  page.onLoad()
+  for (const [current, card] of cards.entries()) {
+    page.onSwiperChange({ detail: { current } })
+    page.onAnswer({ currentTarget: { dataset: { card: card.cardId, option: 1 } } })
+  }
+  return page
+}
+
+test('a restart with stale progress does not publish the previous 24 answers twice', () => {
+  const { storage, data, store, open } = setup()
+  const page = completeDeck(storage)
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key === PROGRESS) throw new Error('progress unavailable')
+    write(key, value)
+  }
+  page.restartSample()
+  page.onUnload()
+  storage.setStorageSync = write
+  assert.equal(data.get(PROGRESS).current, 23)
+  assert.equal(data.get(EVENTS).at(-1).cardId, 'durable-1')
+  assert.equal(store.migrateLegacySample(), 'migrated')
+  assert.equal(open().migrateLegacySample(), 'already-migrated')
+  assert.equal(open().stats().submitted, 24)
+  assert.equal(open().stats().exposures, 25)
+  assert.equal(open().history().at(-1).attempt, null)
+  assert.deepEqual(open().getPosition(), { contentVersion: LEGACY_VERSION, index: 0, cardId: 'durable-1' })
+})
+
+test('the final session_end restores an exit position without the progress cache', () => {
+  const { store, open } = setup(undefined, [
+    event('session_end', 10),
+    event('session_end', 12, { cardId: 'concise-2' })
+  ])
+  assert.equal(store.migrateLegacySample(), 'migrated')
+  assert.deepEqual(open().getPosition(), { contentVersion: LEGACY_VERSION, index: 23, cardId: 'concise-2' })
+  assert.deepEqual(open().history(), [])
+})
+
+test('revisiting the last card before a dropped restart view keeps the lookup and skip in the new round', () => {
+  const { storage, store, open } = setup()
+  const page = completeDeck(storage)
+  page.onSwiperChange({ detail: { current: 22 } })
+  page.onSwiperChange({ detail: { current: 23 } })
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key === EVENTS && value.at(-1).type === 'card_view') throw new Error('view unavailable')
+    write(key, value)
+  }
+  page.restartSample()
+  storage.setStorageSync = write
+  page.onTokenTap({ currentTarget: { dataset: { word: 'the', gloss: glosses.the, card: 'durable-1' } } })
+  page.onSwiperChange({ detail: { current: 1 } })
+  page.onUnload()
+  store.migrateLegacySample()
+  assert.equal(open().stats().skipped, 1)
+  assert.equal(open().stats().submitted, 24)
+  assert.equal(open().stats().exposures, 26)
+  const firstCards = open().history().filter(row => row.question.cardId === 'durable-1')
+  assert.deepEqual(firstCards.find(row => row.attempt).queries, [])
+  const latest = firstCards.find(row => !row.attempt)
+  assert.equal(latest.exposedAt, null)
+  assert.ok(latest.skippedAt !== null)
+  assert.equal(latest.queries.length, 1)
+  assert.equal(open().getPosition().index, 1)
+})
+
+test('swiping back to the first card without a restart keeps the original presentation', () => {
+  const { storage, store } = setup()
+  const page = completeDeck(storage)
+  page.onSwiperChange({ detail: { current: 0 } })
+  page.onTokenTap({ currentTarget: { dataset: { word: 'the', gloss: glosses.the, card: 'durable-1' } } })
+  page.onUnload()
+  store.migrateLegacySample()
+  assert.equal(store.stats().exposures, 24)
+  assert.equal(store.history().find(row => row.question.cardId === 'durable-1').queries.length, 1)
+  assert.equal(store.getPosition().index, 0)
+})
+
+test('a null marker payload is repaired only for a known version and an exact source match', () => {
+  const { data, storage, store, open } = setup(one, [tap])
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key.endsWith(':commit')) value.data = null
+    write(key, value)
+  }
+  assert.throws(() => store.migrateLegacySample(), /Unreadable/)
+  storage.setStorageSync = write
+  const marker = [...data.keys()].find(key => key.endsWith(':commit'))
+  assert.throws(() => open().history(), /Unreadable/)
+  data.get(marker).storageVersion = 2
+  assert.throws(() => open().migrateLegacySample(), /Unreadable/)
+  assert.equal(data.get(marker).storageVersion, 2)
+  data.get(marker).storageVersion = 1
+  data.set(PROGRESS, { ...one, current: 1 })
+  assert.throws(() => open().migrateLegacySample(), /Unreadable/)
+  assert.equal(data.get(marker).data, null)
+  data.set(PROGRESS, one)
+  assert.equal(open().migrateLegacySample(), 'already-migrated')
+  assert.equal(open().migrateLegacySample(), 'already-migrated')
+  assert.equal(open().stats().submitted, 1)
+  assert.equal(open().history()[0].queries.length, 1)
+  assert.equal(open().getPosition().index, 0)
+})
+
+for (const lastAnswer of [false, true]) {
+  test(`a complete second deck distinguishes stale progress from missing submission (answered last: ${lastAnswer})`, () => {
+    const { storage, data, store, open } = setup()
+    const page = completeDeck(storage)
+    const write = storage.setStorageSync
+    storage.setStorageSync = (key, value) => {
+      if (!lastAnswer && key === PROGRESS) throw new Error('progress unavailable')
+      if (key === EVENTS && value.at(-1).type === 'answer_submit' &&
+          value.at(-1).cardId === 'concise-2') throw new Error('submission event unavailable')
+      write(key, value)
+    }
+    page.restartSample()
+    for (const [current, card] of cards.entries()) {
+      page.onSwiperChange({ detail: { current } })
+      if (current < 23 || lastAnswer) {
+        page.onAnswer({ currentTarget: { dataset: { card: card.cardId, option: 1 } } })
+      }
+    }
+    page.onUnload()
+    storage.setStorageSync = write
+    assert.equal(data.get(EVENTS).filter(row => row.type === 'answer_submit').length, 47)
+    assert.equal(data.get(PROGRESS).answers['concise-2'], 1)
+    store.migrateLegacySample()
+    assert.equal(open().stats().submitted, lastAnswer ? 48 : 47)
+    assert.equal(open().stats().exposures, 48)
+    const latest = open().history().at(-1)
+    if (lastAnswer) {
+      assert.equal(latest.attempt.submittedAt, null)
+      assert.equal(latest.attempt.selected, 1)
+    } else {
+      assert.equal(latest.attempt, null)
+    }
+  })
+}
+
+test('a dropped first view followed immediately by exit preserves the new exposure with unknown time', () => {
+  const { storage, store } = setup()
+  const page = completeDeck(storage)
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key === EVENTS && value.at(-1).type === 'card_view') throw new Error('view unavailable')
+    write(key, value)
+  }
+  page.restartSample()
+  page.onUnload()
+  storage.setStorageSync = write
+  store.migrateLegacySample()
+  assert.equal(store.stats().exposures, 25)
+  assert.equal(store.stats().submitted, 24)
+  assert.equal(store.history().find(row => !row.attempt).exposedAt, null)
+  assert.equal(store.getPosition().index, 0)
+})
