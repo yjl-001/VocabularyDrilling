@@ -7,7 +7,10 @@ const root = path.resolve(__dirname, '..')
 const output = path.join(root, 'dist', 'miniprogram')
 const files = [
   'app.js', 'app.json', 'app.wxss', 'sitemap.json', 'project.config.json',
-  'content/deck.js', 'content/glossary.js', 'lib/feed.js'
+  'content/deck.js', 'content/glossary.js', 'lib/feed.js',
+  'content/englishSample.js', 'content/englishGlosses.js', 'lib/choice.js',
+  'lib/contentIdentity.js', 'lib/learningRecords.js', 'lib/legacyMigration.js',
+  'lib/legacySample.js', 'lib/wordPool.js'
 ]
 const directories = ['pages']
 

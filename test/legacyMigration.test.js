@@ -99,8 +99,8 @@ function samplePage(storage) {
   let page
   global.wx = storage
   global.Page = definition => { page = definition }
-  delete require.cache[require.resolve('../pages/feed/feed')]
-  require('../pages/feed/feed')
+  delete require.cache[require.resolve('./fixtures/legacyFeedPage')]
+  require('./fixtures/legacyFeedPage')
   page.setData = changes => Object.assign(page.data, changes)
   return page
 }
