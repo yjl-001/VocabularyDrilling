@@ -5,6 +5,8 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { parseTasks, project, summarizePRs } = require('./model')
 
+const { workspace, graphPort, starting } = require('./startup')
+
 const root = path.resolve(__dirname, '../..')
 const repository = 'yjl-001/VocabularyDrilling'
 const output = path.join(__dirname, 'dist')
@@ -54,7 +56,7 @@ async function collect() {
   return data
 }
 
-function listen(port) {
+function listen(port, handle) {
   const host = '127.0.0.1:' + port
   const files = new Map([
     ['/', ['index.html', 'text/html']], ['/index.html', ['index.html', 'text/html']],
@@ -64,13 +66,14 @@ function listen(port) {
   ])
   let refreshing
   // Reserve the port before collecting so a repeated launch waits for this sync.
-  let starting = true
+  let loading = true
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
     if (req.headers.host !== host) return res.writeHead(403).end()
-    if (starting) return res.writeHead(503, { 'X-Task-Graph': 'starting' }).end()
+    if (loading) return starting(res)
+    if (req.url === '/') res.setHeader('X-Task-Graph-Workspace', workspace)
     if (req.url === '/refresh' && req.method === 'POST') {
       if (req.headers.origin !== 'http://' + host || req.headers['x-task-graph'] !== 'refresh') {
         return res.writeHead(403).end()
@@ -93,16 +96,19 @@ function listen(port) {
     })
   })
   server.on('error', fail)
-  server.listen(port, '127.0.0.1', async () => {
+  server.once('listening', async () => {
+    if (handle) process.disconnect()
     try {
       await initialSnapshot()
-      starting = false
+      loading = false
       console.log('任务依赖图  http://' + host)
     } catch (error) {
       server.close()
       fail(error)
     }
   })
+  if (handle) server.listen(handle)
+  else server.listen(port, '127.0.0.1')
 }
 
 async function initialSnapshot() {
@@ -117,4 +123,6 @@ function fail(error) {
 }
 
 if (process.argv.includes('--snapshot')) initialSnapshot().catch(fail)
-else listen(Number(process.env.PORT || 4178))
+else if (process.send && process.argv.includes('--reserved')) {
+  process.once('message', (port, handle) => listen(port, handle))
+} else listen(graphPort())

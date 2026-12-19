@@ -18,7 +18,7 @@ function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task graph-'))
   const dir = path.join(root, 'tools', 'task-graph')
   fs.mkdirSync(dir, { recursive: true })
-  for (const file of [command, 'launch.js', 'index.html', 'model.js', 'serve.js']) {
+  for (const file of [command, 'launch.js', 'startup.js', 'index.html', 'model.js', 'serve.js']) {
     fs.copyFileSync(path.join(source, file), path.join(dir, file))
   }
   fs.writeFileSync(path.join(root, 'TASK.md'), '## A · 基础\n- [ ] **A01 · 示例**（依赖 —）')
@@ -38,9 +38,9 @@ function fixture(t) {
     }
     fs.rmSync(root, { recursive: true, force: true })
   })
-  const launch = port => promisify(execFile)(path.join(dir, command), [], {
+  const launch = (port, env = {}) => promisify(execFile)(path.join(dir, command), [], {
     cwd: root, timeout: 10000,
-    env: { ...process.env, PORT: String(port), PATH: root + ':' + process.env.PATH, OPENED: opened }
+    env: { ...process.env, PORT: String(port), PATH: root + ':' + process.env.PATH, OPENED: opened, ...env }
   })
   return { launch, root, opened, pids }
 }
@@ -104,4 +104,121 @@ test('a second launch during GitHub sync waits for the first server', async t =>
   await Promise.all([first, launch(port)])
   assert.match(fs.readFileSync(pids, 'utf8'), /^\d+\n$/)
   assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 2)
+})
+
+test('simultaneous cold launches create only one service process', async t => {
+  const { launch, pids, opened } = fixture(t)
+  const port = await freePort()
+  await Promise.all(Array.from({ length: 5 }, () => launch(port)))
+  assert.match(fs.readFileSync(pids, 'utf8'), /^\d+\n$/)
+  assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 5)
+})
+
+test('the same HTML from a static server or another worktree is not this checkout', async t => {
+  const { launch, pids, opened } = fixture(t)
+  const server = http.createServer((req, res) => res.end(fs.readFileSync(path.join(source, 'index.html'))))
+  const port = await listen(server)
+  t.after(() => server.close())
+  await assert.rejects(launch(port), /其他服务占用/)
+  const other = fixture(t)
+  const otherPort = await freePort()
+  await other.launch(otherPort)
+  await assert.rejects(launch(otherPort), /其他服务占用/)
+  assert.equal(fs.existsSync(opened), false)
+  assert.equal(fs.existsSync(pids), false)
+})
+
+test('only a decimal port is accepted', async t => {
+  const { launch, pids, opened } = fixture(t)
+  const port = await freePort()
+  await assert.rejects(launch('0x' + port.toString(16)), /PORT/)
+  assert.equal(fs.existsSync(opened), false)
+  assert.equal(fs.existsSync(pids), false)
+})
+
+test('a missing snapshot is reported instead of reopening a broken page', async t => {
+  const { launch, pids, opened } = fixture(t)
+  const port = await freePort()
+  await launch(port)
+  fs.unlinkSync(path.join(path.dirname(pids), 'dist/snapshot.js'))
+  await assert.rejects(launch(port), /快照/)
+  assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 1)
+  assert.match(fs.readFileSync(pids, 'utf8'), /^\d+\n$/)
+})
+
+test('Finder skips a stale Node installation and finds a compatible NVM runtime', async t => {
+  const { launch, root, opened } = fixture(t)
+  const bin = path.join(root, 'nvm', 'versions/node', process.version, 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'))
+  fs.writeFileSync(path.join(root, 'node'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo v16.20.2; else exit 19; fi\n', { mode: 0o755 })
+  await launch(await freePort(), { NVM_DIR: path.join(root, 'nvm'), PATH: root + ':/usr/bin:/bin' })
+  assert.ok(fs.existsSync(opened))
+})
+
+test('a browser launch error stops only a newly started server', async t => {
+  const { launch, root } = fixture(t)
+  const port = await freePort()
+  const failOpen = () => fs.writeFileSync(path.join(root, 'open'), '#!/bin/sh\nexit 1\n')
+  failOpen()
+  await assert.rejects(launch(port), /浏览器/)
+  await assert.rejects(fetch('http://127.0.0.1:' + port + '/'))
+  fs.writeFileSync(path.join(root, 'open'), '#!/bin/sh\nexit 0\n')
+  await launch(port)
+  failOpen()
+  await assert.rejects(launch(port), /浏览器/)
+  assert.equal((await fetch('http://127.0.0.1:' + port + '/')).status, 200)
+})
+test('closing Terminal during startup stops the new server and its outstanding sync', async t => {
+  const { launch, root, opened, pids } = fixture(t)
+  const port = await freePort()
+  const syncing = opened + '.sync'
+  fs.writeFileSync(path.join(root, 'gh'), '#!/bin/sh\necho $$ > "$OPENED.sync"\nexec sleep 6\n')
+  const first = launch(port)
+  const stopped = assert.rejects(first)
+  for (let i = 0; i < 150 && !fs.existsSync(syncing); i++) await delay(20)
+  assert.ok(fs.existsSync(syncing))
+  first.child.kill('SIGHUP')
+  await stopped
+  for (const file of [pids, syncing]) {
+    const pid = Number(fs.readFileSync(file, 'utf8').trim())
+    assert.ok(Number.isInteger(pid) && pid > 1)
+    for (let i = 0; i < 50; i++) {
+      try { process.kill(pid, 0) } catch { break }
+      await delay(20)
+    }
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  }
+  assert.equal(fs.existsSync(opened), false)
+})
+
+test('a previous task graph server needs matching local data as well as HTML', async t => {
+  const { launch, opened, pids } = fixture(t)
+  const dir = path.join(path.dirname(pids), 'dist')
+  fs.mkdirSync(dir)
+  const snapshot = 'window.taskGraph = {"tasks":[{"id":"A01"}]}'
+  fs.writeFileSync(path.join(dir, 'snapshot.js'), snapshot)
+  let data = snapshot
+  const server = http.createServer((req, res) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.end(req.url === '/' ? fs.readFileSync(path.join(source, 'index.html')) : data)
+  })
+  const port = await listen(server)
+  t.after(() => server.close())
+  await launch(port)
+  data = snapshot.replace('A01', 'B01')
+  await assert.rejects(launch(port), /其他服务占用/)
+  assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 1)
+  assert.equal(fs.existsSync(pids), false)
+})
+
+test('an unresponsive listener times out without a second server or a browser', async t => {
+  const { launch, opened, pids } = fixture(t)
+  const server = http.createServer(() => {})
+  const port = await listen(server)
+  t.after(() => server.close())
+  await assert.rejects(launch(port), /无法确认/)
+  assert.ok(server.listening)
+  assert.equal(fs.existsSync(opened), false)
+  assert.equal(fs.existsSync(pids), false)
 })

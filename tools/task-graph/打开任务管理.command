@@ -1,20 +1,24 @@
 #!/bin/bash
 set -eu
+unset CDPATH
 cd -- "$(dirname "$0")"
 
-# Finder may start Terminal without the interactive shell's PATH.
+# Terminal may omit Homebrew or NVM, or default to an older Node.
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-if ! command -v node >/dev/null; then
-  for runtime in /opt/homebrew/opt/node@{24,22}/bin /usr/local/opt/node@{24,22}/bin "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin; do
-    if [[ -x "$runtime/node" ]]; then
-      export PATH="$runtime:$PATH"
-      break
-    fi
-  done
-fi
-if ! command -v node >/dev/null; then
-  echo '找不到 Node.js，请安装 Node.js 22.13+ 或 24+，再双击本文件。' >&2
-  exit 1
-fi
+for runtime in "$(command -v node || true)" \
+  /opt/homebrew/{bin,opt/node@{24,22}/bin}/node \
+  /usr/local/{bin,opt/node@{24,22}/bin}/node \
+  "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node \
+  /Applications/ChatGPT.app/Contents/Resources/node; do
+  [[ -x "$runtime" ]] || continue
+  version=$("$runtime" --version 2>/dev/null) || continue
+  [[ "$version" =~ ^v([0-9]+)\.([0-9]+)\. ]] || continue
+  major=${BASH_REMATCH[1]}
+  minor=${BASH_REMATCH[2]}
+  if (( major >= 24 || (major == 22 && minor >= 13) )); then
+    exec "$runtime" launch.js
+  fi
+done
 
-exec node launch.js
+echo '找不到兼容的 Node.js，请安装 Node.js 22.13+ 或 24+，再双击本文件。' >&2
+exit 1
