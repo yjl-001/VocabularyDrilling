@@ -439,9 +439,7 @@ test('staging without a verified commit never contributes withdrawals to release
 function interruptedInstall(phase) {
   const app = setup()
   const { data, storage, open } = app
-  const answers = { 'durable-1': 1 }
-  const key = 'brush_words_progress_v1'
-  data.set(key, { version: LEGACY_VERSION, current: 0, answers })
+  data.set('brush_words_progress_v1', { version: LEGACY_VERSION, current: 0, answers: { 'durable-1': 1 } })
   const write = storage.setStorageSync
   storage.setStorageSync = (name, value) => {
     if (name.includes(phase)) throw new Error('interrupted')
@@ -450,15 +448,22 @@ function interruptedInstall(phase) {
   assert.throws(() => open().install(first()), /interrupted/)
   assert.equal(open().current(), null)
   storage.setStorageSync = write
-  // The legacy page can still answer and query. New events can also change
-  // the order of A04 records originally reconstructed from progress alone.
-  data.set(key, { version: LEGACY_VERSION, current: 1, answers: { ...answers, 'subtle-1': 1 } })
+  continueLegacyStudy(data)
+  return app
+}
+
+function continueLegacyStudy(data) {
+  // New events can change the order of A04 records originally reconstructed
+  // from progress alone.
+  data.set('brush_words_progress_v1', {
+    version: LEGACY_VERSION, current: 1, answers: { 'durable-1': 1, 'subtle-1': 1 }
+  })
   const event = { contentVersion: LEGACY_VERSION, cardId: 'subtle-1' }
   data.set('brush_words_events_v1', [
+    ...(data.get('brush_words_events_v1') || []),
     { ...event, type: 'answer_submit', time: 30, selected: 1, correct: true },
     { ...event, type: 'gloss_tap', time: 40, location: 'sentence', word: 'voice' }
   ])
-  return app
 }
 
 test('an interrupted first activation imports subsequent answers, position and pending lookups exactly once', () => {
@@ -610,4 +615,99 @@ test('a practice-only cloze cannot keep an unreachable context in the replay cat
   const exempt = first()
   exempt.spellingPolicies = [{ senseId: 's2', wordId: 'w2', mode: 'exempt', reviewIds: ['mock'] }]
   assert.throws(() => setup().open().install(exempt), /exempt/i)
+})
+
+for (const [fallback, activation] of [
+  ['rollback', 'install'], ['rollback', 'rollback'], ['package', 'install'],
+  ['commit', 'install'], ['commit', 'rollback']
+]) {
+  test(`${activation} refreshes legacy study after ${fallback} fallback without changing newer records`, () => {
+    const app = setup()
+    const { data, open, records } = app
+    data.set('brush_words_progress_v1', { version: LEGACY_VERSION, current: 0, answers: { 'durable-1': 1 } })
+    data.set('brush_words_events_v1', [{
+      contentVersion: LEGACY_VERSION, cardId: 'durable-1', type: 'gloss_tap', time: 10, location: 'sentence', word: 'boots'
+    }])
+    progress(app)
+    const old = records().history().find(row => row.legacy)
+    records().setQueryPending(old.instanceId, '0', false)
+    const previous = state(app)
+    if (fallback === 'rollback') open().rollback(LEGACY_VERSION)
+    else data.set([...data.keys()].find(key => key.includes(':' + fallback + ':')), 'broken')
+    assert.equal(open().current(), null)
+    continueLegacyStudy(data)
+    const restore = () => activation === 'install' ? open().install(first()) : open().rollback(first().contentVersion)
+    restore()
+    const after = state(app)
+    const addition = after.history.find(row => row.question.cardId === 'subtle-1')
+    assert.equal(addition?.attempt?.submittedAt, 30)
+    assert.deepEqual(addition.queries.map(row => [row.form, row.pending]), [['voice', true]])
+    assert.deepEqual(after.history.filter(row => row !== addition), previous.history)
+    for (const field of ['position', 'schedule', 'pending']) assert.deepEqual(after[field], previous[field])
+    const saved = structuredClone(data)
+    restore()
+    assert.deepEqual(data, saved)
+  })
+}
+
+test('a changed legacy source with a conflicting pending override blocks reactivation and preserves both', () => {
+  const { open, data, records } = setup()
+  const tap = { contentVersion: LEGACY_VERSION, cardId: 'durable-1', type: 'gloss_tap', time: 10, location: 'sentence', word: 'boots' }
+  data.set('brush_words_events_v1', [tap])
+  open().install(first())
+  const [old] = records().history()
+  records().setQueryPending(old.instanceId, '0', false)
+  open().rollback(LEGACY_VERSION)
+  data.get('brush_words_events_v1').push({ ...tap, time: 20, word: 'winters' })
+  const saved = structuredClone(data)
+  assert.throws(() => open().rollback(first().contentVersion), /conflict/i)
+  assert.throws(() => open().install(first()), /conflict/i)
+  assert.deepEqual(data, saved)
+  assert.equal(records().getInstance(old.instanceId).queries[0].pending, false)
+  assert.equal(open().current(), null)
+})
+
+test('a lost refresh commit cannot hide a verified migration or its pending override', () => {
+  const { open, records, data } = interruptedInstall(':package:')
+  open().install(first())
+  const updated = records().history().find(row => row.question.cardId === 'subtle-1')
+  records().setQueryPending(updated.instanceId, '0', false)
+  const saved = records().history()
+  const key = [...data.keys()].find(key => key.endsWith(':refresh:1:commit'))
+  assert.ok(data.delete(key))
+  assert.equal(records().getPosition().index, 1)
+  assert.deepEqual(records().history(), saved)
+  open().install(first())
+  assert.equal(data.has(key), true)
+  assert.deepEqual(records().history(), saved)
+})
+
+test('an interrupted refresh receipt stops activation and retry repairs it before leaving the old page', () => {
+  const { open, records, storage, data } = interruptedInstall(':package:')
+  const write = storage.setStorageSync
+  storage.setStorageSync = (name, value) => {
+    if (name.endsWith(':refresh:1:verified')) throw new Error('interrupted receipt')
+    write(name, value)
+  }
+  assert.throws(() => open().install(first()), /interrupted receipt/)
+  assert.equal(open().current(), null)
+  assert.equal(records().stats().submitted, 2)
+  storage.setStorageSync = write
+  open().install(first())
+  const key = [...data.keys()].find(key => key.endsWith(':refresh:1:commit'))
+  assert.ok(data.delete(key))
+  assert.equal(records().stats().submitted, 2)
+  assert.equal(records().getPosition().index, 1)
+})
+
+test('a refresh stays reachable when the original A04 commit alone is lost after activation', () => {
+  const { open, records, data } = interruptedInstall(':commit:')
+  open().install(first())
+  const saved = records().history()
+  const key = [...data.keys()].find(key => key.endsWith(LEGACY_VERSION + ':commit'))
+  assert.ok(data.delete(key))
+  assert.deepEqual(records().history(), saved)
+  open().install(first())
+  assert.deepEqual(records().history(), saved)
+  assert.ok(data.has(key))
 })
