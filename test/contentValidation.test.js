@@ -390,3 +390,149 @@ test('the build command rejects draft audio, unfinished reviews, malformed input
   assert.equal(run('build:content', '{bad').status, 1)
   assert.equal(run('build:content', input, 'draft').status, 1)
 })
+
+test('explicitly unapproved records cannot inherit parent approval or grant an exemption', () => {
+  for (const locate of [
+    c => c.spellingPolicies[0], c => c.policy, c => c.policy.senseForms[0],
+    c => c.policy.reviews[0], c => c.policy.reviews[0].form,
+    c => c.words[0], c => c.forms[0], c => c.contexts[0], c => c.examples[0].target,
+    c => c.cards[0].question.options[1], c => c.examples[0].lookups[0]
+  ]) {
+    const content = exemptPackage()
+    const row = locate(content)
+    row.reviewStatus = 'approved'
+    passes(content)
+    row.reviewStatus = 'rejected'
+    assert.match(validateContentPackage(content).errors.join('\n'), /approv|reject/, String(locate))
+  }
+})
+
+test('basic decisions require non-placeholder level and both corpus sources', () => {
+  const content = exemptPackage()
+  Object.assign(content.policy.reviews[0], {
+    decision: 'basic',
+    level: { scope: 'sense', senseId: 's03', cefr: 'A1', reference: 'mock-level' },
+    frequencies: ['SUBTLEX-UK', 'SUBTLEX-US'].map(corpus =>
+      ({ corpus, sourceVersion: 'mock-v1', sourceRow: 2, text: 'ship', zipf: 6 }))
+  })
+  passes(content)
+  for (const change of [
+    r => { r.level.reference = 'TODO' },
+    r => { r.frequencies[0].sourceVersion = 'pending' },
+    r => { r.frequencies[1].sourceVersion = '[TBD]' },
+    r => { r.level.reviewStatus = 'rejected' },
+    r => { r.frequencies[1].reviewStatus = 'draft' }
+  ]) {
+    const copy = structuredClone(content)
+    change(copy.policy.reviews[0])
+    assert.match(validateContentPackage(copy).errors.join('\n'), /s03.*policy\.reviews/, String(change))
+  }
+})
+
+test('cards must use schedulable dimensions, including the only exercise in a context', () => {
+  const content = exemptPackage()
+  content.cards[1].dimension = 'practice'
+  const { errors } = validateContentPackage(content)
+  assert.match(errors.join('\n'), /b05-q1.*dimension/)
+  assert.match(errors.join('\n'), /expected 4 distinct playable contexts, found 3/)
+  const exempt = exemptPackage()
+  exempt.cards.push(makePackage('q03').cards[4])
+  assert.match(validateContentPackage(exempt).errors.join('\n'), /b05-q4.*exempt/)
+})
+
+test('withdrawals cannot contain duplicate, malformed, or active IDs', () => {
+  const content = makePackage()
+  content.withdrawnCardIds = ['old-card']
+  passes(content)
+  blocked(c => { c.withdrawnCardIds = ['b05-q1'] }, /withdraw.*b05-q1/)
+  blocked(c => { c.withdrawnCardIds = ['old-card', 'old-card'] }, /withdraw/)
+  blocked(c => { c.withdrawnCardIds = [''] }, /withdraw/)
+  blocked(c => { c.withdrawnCardIds = {} }, /withdraw/)
+})
+
+test('zero-width characters cannot disguise labels, lookup leaks or missing copy', () => {
+  for (const mark of ['\u200b', '\u2060', '\u00ad', '\ufeff', '\u200e', '\u0001']) {
+    blocked(c => { c.cards[2].question.options[1].label = 'co' + mark + 'lor' }, /b05-q2.*label/)
+    blocked(c => { c.examples[2].lookups[0].gloss = 'Choose the co' + mark + 'lor.' }, /b05-e2.*gloss/)
+  }
+  blocked(c => { c.senses[0].definition = 'pending' }, /definition/)
+  blocked(c => { c.senses[0].definition = 'The word is colour.' }, /b05-q4.*definition/)
+})
+
+test('a second regional spelling alone cannot turn a sentence into a second proof', () => {
+  blocked(c => {
+    c.contexts[3].scene = c.contexts[2].scene
+    const e = c.examples[3]
+    e.text = 'Change the colour.'
+    e.target = { formId: 'f07', start: 11, end: 17 }
+    e.lookups = structuredClone(c.examples[2].lookups)
+    c.cards[3].question.options[0].label = 'colour'
+    for (const asset of c.audio.slice(-2)) {
+      Object.assign(asset, { form: 'colour', formId: 'f07', sentence: e.text, path: 'uk-' + asset.path })
+    }
+  }, /b05-e3.*repeated example.*b05-e2/)
+})
+
+test('each spelling exercise accepts both regional spellings even if other cards cover both', () => {
+  for (const i of [4, 5, 6]) {
+    blocked(c => {
+      c.plans[0].distractors = ['o', 'u', 'r']
+      c.cards[i].question.acceptedAnswers.pop()
+      for (const card of c.cards) delete card.candidates
+    }, new RegExp('b05-q' + i + '.*colour'))
+  }
+})
+
+test('generated pools need a safe permutation even without a fixed display', () => {
+  const content = packageWithForm('tutu', ['tu', 'tu'])
+  content.plans[0].distractors = ['to', 'ta']
+  const { errors } = validateContentPackage(content)
+  for (const i of [4, 5, 6]) assert.match(errors.join('\n'), new RegExp('b05-q' + i + '.*safe spelling order'))
+  content.plans[0].blocks = ['t', 'utu']
+  passes(content)
+})
+
+test('block boundaries and spaces cannot expose an answer while preserving exact spelling', () => {
+  for (const label of ['a color', 'color-', 'Colour is']) {
+    blocked(c => {
+      c.plans[0].distractors = [label]
+      for (const card of c.cards) delete card.candidates
+    }, /reveal/)
+  }
+  blocked(c => {
+    for (const plan of c.plans) plan.distractors = ['co', 'lor ']
+    c.cards[4].candidates = ['or', 'our', 'co', 'lor ', 'col'].map((text, i) => ({ id: 't' + i, text }))
+  }, /b05-q4.*order reveals/)
+})
+
+test('required images follow D02 rules for supported kinds, bindings and masked labels', () => {
+  const content = makePackage()
+  for (const card of content.cards) card.question.requiresImage = card.kind !== 'listenSpell'
+  passes(content)
+  assert.deepEqual(validateContentPackage(content, { mode: 'draft' }), { errors: [], warnings: [] })
+  blocked(c => { c.cards[0].question.requiresImage = 1 }, /b05-q0.*requiresImage/)
+  blocked(c => { c.cards[5].question.requiresImage = true }, /b05-q5.*image/)
+  blocked(c => {
+    c.cards[1].question.requiresImage = true
+    delete c.senses[0].imageId
+    c.images = []
+  }, /b05-q1.*image/)
+  blocked(c => {
+    c.cards[2].question.requiresImage = true
+    c.images[0].alt = 'A colour.'
+  }, /b05-q2.*image/)
+  blocked(c => {
+    c.cards[4].question.requiresImage = true
+    c.sources[0].attribution = 'The Color Group'
+  }, /b05-q4.*image/)
+})
+
+test('temporary status labels are checked in copy without banning pending as a study word', () => {
+  passes(packageWithForm('pending', ['pend', 'ing']))
+})
+
+test('C02 fallback can verify a larger pool with repeated letters and overlapping prefixes', () => {
+  const content = packageWithForm('guarantee', ['gu', 'a', 'r', 'an', 't', 'e', 'e'])
+  content.plans[0].distractors = ['guarant', 'y', 'ed']
+  passes(content)
+})
