@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -32,6 +33,16 @@ function prepareProject() {
   }
 }
 
+// The headless provider only accepts a duration in page.waitFor.
+// Evaluate the predicate here so both providers check the same state.
+async function until(predicate) {
+  const deadline = Date.now() + 10000
+  while (!await predicate()) {
+    if (Date.now() >= deadline) throw new Error('Timed out waiting for ' + predicate)
+    await delay(40)
+  }
+}
+
 test('English choices, lookups, review and resume in the built feed', { timeout: 150_000 }, async () => {
   if (!headless && !fs.existsSync(cliPath)) throw new Error('Set MINIPROGRAM_CLI_PATH to the WeChat DevTools CLI.')
   prepareProject()
@@ -46,7 +57,7 @@ test('English choices, lookups, review and resume in the built feed', { timeout:
       fs.mkdirSync(dir, { recursive: true })
       await miniProgram.screenshot({ path: path.join(dir, name + '.png') })
     }
-    const wait = predicate => page.waitFor(async () => predicate(await page.data()))
+    const wait = predicate => until(async () => predicate(await page.data()))
     const swipe = async current => {
       if (headless) await page.callMethod('onSwiperChange', { detail: { current } })
       else await (await page.$('swiper')).swipeTo(current)
@@ -94,26 +105,26 @@ test('English choices, lookups, review and resume in the built feed', { timeout:
     assert.equal((await page.data()).cards[12].feedback.word, 'durable')
     await snapshot('completed')
     const resumed = await miniProgram.reLaunch('/pages/feed/feed')
-    await resumed.waitFor(async () => (await resumed.data()).current === 13)
+    await until(async () => (await resumed.data()).current === 13)
     assert.equal((await resumed.data()).cards[0].correct, false)
     if (headless) await resumed.callMethod('onSwiperChange', { detail: { current: 23 } })
     else await (await resumed.$('swiper')).swipeTo(23)
-    await resumed.waitFor(async () => (await resumed.data()).current === 23)
+    await until(async () => (await resumed.data()).current === 23)
     const finalId = (await resumed.data()).cards[23].id
     await (await resumed.$('.skip-last')).tap()
-    await resumed.waitFor(async () => (await resumed.data()).cards[23].skipped)
+    await until(async () => (await resumed.data()).cards[23].skipped)
     await (await resumed.$('.active .reveal')).tap()
-    await resumed.waitFor(async () => (await resumed.data()).cards[23].revealed)
+    await until(async () => (await resumed.data()).cards[23].revealed)
     const last = (await resumed.data()).cards[23]
     assert.equal(last.id, finalId)
     assert.equal(last.answered, false)
     assert.ok(last.feedback.explanation)
     await snapshot('skipped')
     await (await resumed.$('.restart')).tap()
-    await resumed.waitFor(async () => (await resumed.data()).current === 0)
+    await until(async () => (await resumed.data()).current === 0)
     assert.notEqual((await resumed.data()).cards[23].id, finalId)
     await (await resumed.$('.source-link')).tap()
-    await resumed.waitFor(async () => (await miniProgram.currentPage()).path === 'pages/sources/sources')
+    await until(async () => (await miniProgram.currentPage()).path === 'pages/sources/sources')
   } finally {
     await miniProgram.close()
   }
