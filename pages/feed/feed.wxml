@@ -66,7 +66,11 @@
     </swiper>
 
     <view class="footer">
-      <button wx:if="{{current === cards.length - 1}}" class="action restart" bindtap="restartSample">Start another round</button>
+      <block wx:if="{{current === cards.length - 1}}">
+        <button wx:if="{{cards[current].answered || cards[current].skipped}}" class="action restart"
+          bindtap="restartSample">Start another round</button>
+        <button wx:else class="action skip-last" data-card="{{cards[current].id}}" bindtap="skipLast">Skip this card</button>
+      </block>
       <text wx:else class="swipe-hint">↑  Swipe up to {{cards[current].feedback || cards[current].skipped ? 'continue' : 'skip'}}</text>
       <text class="source-link" bindtap="openSources">Sources ↗</text>
     </view>

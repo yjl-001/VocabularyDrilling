@@ -96,6 +96,22 @@ test('English choices, lookups, review and resume in the built feed', { timeout:
     const resumed = await miniProgram.reLaunch('/pages/feed/feed')
     await resumed.waitFor(async () => (await resumed.data()).current === 13)
     assert.equal((await resumed.data()).cards[0].correct, false)
+    if (headless) await resumed.callMethod('onSwiperChange', { detail: { current: 23 } })
+    else await (await resumed.$('swiper')).swipeTo(23)
+    await resumed.waitFor(async () => (await resumed.data()).current === 23)
+    const finalId = (await resumed.data()).cards[23].id
+    await (await resumed.$('.skip-last')).tap()
+    await resumed.waitFor(async () => (await resumed.data()).cards[23].skipped)
+    await (await resumed.$('.active .reveal')).tap()
+    await resumed.waitFor(async () => (await resumed.data()).cards[23].revealed)
+    const last = (await resumed.data()).cards[23]
+    assert.equal(last.id, finalId)
+    assert.equal(last.answered, false)
+    assert.ok(last.feedback.explanation)
+    await snapshot('skipped')
+    await (await resumed.$('.restart')).tap()
+    await resumed.waitFor(async () => (await resumed.data()).current === 0)
+    assert.notEqual((await resumed.data()).cards[23].id, finalId)
     await (await resumed.$('.source-link')).tap()
     await resumed.waitFor(async () => (await miniProgram.currentPage()).path === 'pages/sources/sources')
   } finally {

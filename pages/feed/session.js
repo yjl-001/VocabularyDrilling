@@ -44,7 +44,7 @@ function createFeed(storage) {
   const records = createLearningRecords(storage)
   let round
   let nextIndex
-  let reviewing
+  let visitState
   let initialIndex
 
   function instance(index) {
@@ -53,7 +53,11 @@ function createFeed(storage) {
 
   function visit(index) {
     const id = instance(index)
-    reviewing = index < nextIndex
+    // A migrated or fast-forwarded cursor can pass cards never shown in
+    // English. Remember the first visit across a write-then-throw retry.
+    if (visitState?.id !== id) {
+      visitState = { id, reviewing: records.getInstance(id) !== null }
+    }
     const record = records.expose(id, sample, cards[index].id)
     // Commit the next unseen position only after the exposure. If the second
     // write fails, retrying this same ID leaves the first record untouched.
@@ -74,7 +78,7 @@ function createFeed(storage) {
       throw new Error('Unsupported saved position')
     }
     round = saved?.contentVersion === contentVersion ? saved.round : 1
-    nextIndex = saved?.index ?? 0
+    nextIndex = saved === null ? 0 : saved.index
     if (!Number.isSafeInteger(round) || round < 1 || !Number.isInteger(nextIndex) ||
         nextIndex < 0 || nextIndex > cards.length) throw new Error('Invalid saved position')
     initialIndex = Math.min(nextIndex, cards.length - 1)
@@ -127,22 +131,27 @@ function createFeed(storage) {
       entry = choice.lookupToken(example.id, token)
     }
     if (!entry) return null
-    if (!reviewing) records.query(view.id, {
+    if (!visitState.reviewing && !view.skipped) records.query(view.id, {
       exampleId: example.id, sentence: example.text, optionId: option,
       form: entry.text, gloss: entry.gloss
     })
     return { word: entry.text, gloss: entry.gloss }
   }
 
+  function skipLast() {
+    const index = cards.length - 1
+    const id = instance(index)
+    return displayCard(index, id, records.skip(id))
+  }
+
   function restart(currentRound) {
     // Retries must reuse the very same round even after a partial write.
-    records.skip(`${contentVersion}:${currentRound}:${cards[cards.length - 1].id}`)
     round = currentRound + 1
     nextIndex = 0
     return start(0)
   }
 
-  return { open, move, answer, reveal, lookup, restart, getRound: () => round }
+  return { open, move, answer, reveal, lookup, skipLast, restart, getRound: () => round }
 }
 
 module.exports = { createFeed }

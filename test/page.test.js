@@ -285,3 +285,90 @@ test('a registered form and its spelling in the gloss are blocked by the page be
     second.gloss = originals[1]
   }
 })
+
+test('first English exposure behind a migrated cursor saves one lookup, later review saves none', () => {
+  const { start, data, records } = setup()
+  data.set(progressKey, { version: LEGACY_VERSION, current: 5, answers: { 'durable-1': 1 } })
+  const page = start()
+  assert.equal(page.data.current, 5)
+  const id = page.data.cards[4].id
+  assert.equal(records.getInstance(id), null)
+  swipe(page, 4)
+  const token = page.data.cards[4].tokens.find(t => t.text === 'warm').id
+  for (let i = 0; i < 2; i++) {
+    tap(page, 'onLookup', { token })
+    assert.equal(page.data.tip.word, 'warm')
+    page.closeTip()
+  }
+  tap(page, 'onAnswer', { option: 'D' })
+  const resumed = start()
+  assert.equal(resumed.data.current, 6)
+  swipe(resumed, 4)
+  tap(resumed, 'onLookup', { option: 'A' })
+  assert.ok(resumed.data.tip)
+  assert.deepEqual(records.getInstance(id).queries.map(q => [q.form, q.pending]), [['warm', true]])
+  assert.equal(records.getPosition().index, 7)
+})
+
+test('retrying an interrupted first visit to an unseen earlier card keeps its active lookup', () => {
+  const { start, records, failWrite } = setup()
+  const page = start()
+  swipe(page, 3)
+  const id = page.data.cards[1].id
+  failWrite(key => key.endsWith(id), true)
+  swipe(page, 1)
+  assert.ok(page.data.error)
+  page.retry()
+  tap(page, 'onLookup', { option: 'D' })
+  assert.equal(page.data.tip.word, 'slight')
+  assert.equal(records.getInstance(id).queries.length, 1)
+  assert.equal(records.getPosition().index, 4)
+})
+
+test('an absent or null index in an existing position pauses the feed without overwriting it', () => {
+  for (const index of [null, undefined]) {
+    const { start, data, records } = setup()
+    const value = { storageVersion: 1, data: { contentVersion: sample.contentVersion, round: 1, index } }
+    data.set(positionKey, structuredClone(value))
+    const page = start()
+    page.retry()
+    assert.match(page.data.error, /open your progress/)
+    assert.deepEqual(data.get(positionKey), value)
+    assert.equal(records.stats().exposures, 0)
+    data.get(positionKey).data.index = 3
+    page.retry()
+    assert.equal(page.data.current, 3)
+    assert.equal(page.data.error, '')
+  }
+})
+
+test('skip on the last card allows showing its solution before starting a new round', () => {
+  const { start, records, failWrite } = setup()
+  const page = start()
+  swipe(page, 23)
+  const id = page.data.cards[23].id
+  page.restartSample()
+  assert.equal(page.data.current, 23)
+  tap(page, 'skipLast', { card: page.data.cards[0].id })
+  assert.equal(page.data.cards[23].skipped, false)
+  failWrite(key => key.endsWith(id), true)
+  tap(page, 'skipLast')
+  assert.ok(page.data.error)
+  page.retry()
+  assert.equal(page.data.cards[23].skipped, true)
+  assert.equal(page.data.cards[23].feedback, null)
+  const resumed = start()
+  tap(resumed, 'showAnswer')
+  tap(resumed, 'onAnswer', { option: 'B' })
+  const last = resumed.data.cards[23]
+  assert.equal(last.id, id)
+  assert.ok(last.feedback.explanation)
+  assert.equal(last.answered, false)
+  assert.equal(last.correct, null)
+  assert.ok(records.getInstance(id).revealedAt)
+  resumed.restartSample()
+  assert.equal(resumed.data.current, 0)
+  assert.equal(records.getPosition().round, 2)
+  assert.equal(records.getInstance(id).attempt, null)
+  assert.equal(records.stats().submitted, 0)
+})

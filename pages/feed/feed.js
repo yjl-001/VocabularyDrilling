@@ -81,9 +81,18 @@ Page({
   noOp() {},
   openSources() { wx.navigateTo({ url: '/pages/sources/sources' }) },
 
+  skipLast(event) {
+    const { current, cards, tip } = this.data
+    const view = cards[current]
+    if (tip || current !== cards.length - 1 || view?.id !== event.currentTarget.dataset.card ||
+        view.answered || view.skipped) return
+    this.run(() => this.setData({ [`cards[${current}]`]: this.feed.skipLast() }))
+  },
+
   restartSample() {
     const { current, cards } = this.data
-    if (current !== cards.length - 1) return
+    const last = cards[current]
+    if (this.data.tip || current !== cards.length - 1 || !(last?.answered || last?.skipped)) return
     const round = this.feed.getRound()
     this.run(() => this.setData({ ...this.feed.restart(round), ...position(0) }))
   }
