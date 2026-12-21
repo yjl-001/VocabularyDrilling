@@ -335,7 +335,8 @@ test('switching a package changes the planned gate, never retroactively awards m
   const plan = snapshot.plans.find(s => s.senseId === 's2')
   assert.deepEqual(plan.missing, [])
   assert.ok(!ids(plan).includes('sb'))
-  next.expose('next', 'mb')
+  assert.throws(() => next.expose('old', 'mb'), /eligible/)
+  next.expose('next', 'mc')
   assert.deepEqual(next.snapshot().mastery.masteredSenseIds, ['s2'])
 })
 
@@ -370,13 +371,13 @@ test('3/7/14/30 days advance from successful due reviews, never from elapsed tim
   const at = master(session)
   gap()
   set(at + DAY)
-  solve('mb')
+  solve('mc')
   gap()
   assert.equal(plan().dueAt, at + 3 * DAY)
   set(at + 100 * DAY)
   assert.equal(plan().due, true)
   assert.equal(state().masteredAt, at)
-  records.skip(show('ma'))
+  records.skip(show('md'))
   gap()
   const assisted = show('mb')
   records.hint(assisted)
@@ -399,7 +400,7 @@ test('a non-listening miss shortens a long review while preserving all evidence'
   const at = master(session)
   gap()
   set(at + 3 * DAY)
-  solve('mb')
+  solve('mc')
   gap()
   set(plan().dueAt)
   const before = state()
@@ -407,7 +408,7 @@ test('a non-listening miss shortens a long review while preserving all evidence'
   assert.deepEqual(state(), before)
   assert.equal(plan().dueAt, wrong + DAY)
   gap(5)
-  solve('mb')
+  solve('md')
   assert.equal(plan().dueAt, wrong + DAY)
   gap()
   set(plan().dueAt)
@@ -491,7 +492,8 @@ test('C05 supplies one pending plan, never reuses a source sentence or replaces 
   assert.deepEqual(ids(plan()), [])
   gap(7)
   const revisit = plan()
-  const review = show('mb')
+  assert.equal(revisit.cards[0].cardId, 'mc')
+  const review = show('mc')
   answer(review)
   completeRevisit(records, revisit, review)
   assert.equal(plan().dueAt, at + 3 * DAY)
@@ -570,7 +572,7 @@ test('an early spot-check error cannot postpone an already closer review', () =>
   const at = master(session)
   gap()
   set(at + 3 * DAY - 60000)
-  solve('mb', false)
+  solve('mc', false)
   assert.equal(plan().afterError, true)
   assert.equal(plan().dueAt, at + 3 * DAY)
 })
@@ -816,4 +818,193 @@ test('all two- and four-context choice inventories with a valid pair can finish 
       }
     }
   }
+})
+
+for (const exempt of [false, true]) {
+  test('due meaning reviews exhaust fresh contexts before spaced retries, exempt=' + exempt, () => {
+    const session = setup({ policies: exempt ? [EXEMPT] : [] })
+    const { solve, gap, plan, set, show } = session
+    if (exempt) {
+      solve('ma')
+      gap()
+      solve('mb')
+      gap()
+      solve('ua')
+    } else master(session)
+    for (const [cardId, days] of [['mc', 7], ['md', 14], ['ma', 30]]) {
+      gap(7)
+      set(plan().dueAt)
+      assert.deepEqual(ids(plan()), [])
+      gap(1)
+      const next = plan()
+      assert.equal(next.cards[0].cardId, cardId)
+      if (cardId !== 'ma') {
+        assert.ok(!ids(next).includes('mb'))
+        assert.throws(() => show('mb'), /eligible/)
+      }
+      const at = solve(cardId)
+      assert.equal(plan().dueAt, at + days * DAY)
+    }
+  })
+}
+
+test('replay cannot advance a deadline on an ineligible old meaning even after later exhaustion', () => {
+  const session = setup()
+  const { solve, gap, plan, set, show, records, storage, answer } = session
+  const due = master(session) + 3 * DAY
+  gap()
+  set(due)
+  solve('mb', true, true)
+  assert.equal(plan().dueAt, due)
+  for (const id of ['mc', 'md']) {
+    gap()
+    records.skip(show(id))
+  }
+  assert.equal(plan().dueAt, due)
+  gap(7)
+  solve('ma', true, true)
+  assert.equal(plan().dueAt, due)
+  gap()
+  solve('ma', true, true)
+  assert.equal(plan().dueAt, due)
+  gap()
+  const id = show('mb', { direct: true })
+  answer(id)
+  // Simulate an older record with a sentence shared across two contexts.
+  storage.getStorageSync('english_nativer_learning:instance:' + id).data.question.exampleIds.push('ex-a')
+  assert.equal(plan().dueAt, due)
+  gap()
+  const at = solve('mc')
+  assert.equal(plan().dueAt, at + 7 * DAY)
+})
+
+function tapThenWait({ deck, show, records, gap }) {
+  const source = show('other1', { direct: true })
+  const option = deck.cards[0].question.options[0]
+  recordLookup(records, deck, source, {
+    trigger: 'tap', view: 'current', entry: { ...option, text: option.label },
+    exampleId: 'e1', optionId: option.id
+  })
+  gap(7)
+}
+
+test('a pending meaning revisit outranks missing checks even after meaning passed', () => {
+  const session = setup()
+  const { solve, gap, plan, show, records, answer, state, deck } = session
+  solve('ma')
+  gap()
+  solve('mb')
+  const meaning = state().meaning
+  tapThenWait(session)
+  assert.equal(plan().revisit.kind, 'meaning')
+  assert.deepEqual(ids(plan()), ['mc', 'md'])
+  assert.throws(() => show('uc'), /eligible/)
+  deck.cards.find(c => c.id === 'mc').exampleIds.push('e1')
+  const selected = plan()
+  assert.deepEqual(ids(selected), ['md'])
+  const review = show('md')
+  answer(review, false)
+  completeRevisit(records, selected, review)
+  assert.equal(plan().lookupPriority, 0)
+  assert.equal(plan().remainingCards, 5)
+  assert.deepEqual(plan().missing, ['usage', 'soundForm'])
+  assert.deepEqual(state().meaning, meaning)
+})
+
+test('cloze rotation and unplanned answers cannot acknowledge a pending meaning revisit', () => {
+  const session = setup()
+  const { solve, gap, plan, show, records, answer, deck } = session
+  solve('ma')
+  gap()
+  solve('mb')
+  tapThenWait(session)
+  const selected = plan()
+  const wrongKind = show('uc', { direct: true })
+  answer(wrongKind)
+  completeRevisit(records, selected, wrongKind)
+  assert.equal(plan().lookupPriority, 1)
+  gap()
+  deck.cards = deck.cards.filter(card => card.id !== 'md')
+  const rotation = plan()
+  const cloze = show('ud')
+  answer(cloze)
+  completeRevisit(records, rotation, cloze)
+  assert.equal(plan().lookupPriority, 1)
+  gap()
+  const revisit = plan()
+  const retry = show('ma')
+  answer(retry)
+  completeRevisit(records, revisit, retry)
+  assert.equal(plan().lookupPriority, 0)
+})
+
+test('a pending sound check retains its deadline through an independent meaning revisit', () => {
+  for (const due of [false, true]) {
+    const session = setup()
+    const { solve, gap, set, plan, show, answer, records } = session
+    solve('ma')
+    gap()
+    solve('mb')
+    gap()
+    solve('ua')
+    gap()
+    const first = solve('sb')
+    tapThenWait(session)
+    if (due) set(first + DAY)
+    const selected = plan()
+    assert.deepEqual(ids(selected), ['mc', 'md'])
+    const review = show('mc')
+    answer(review)
+    completeRevisit(records, selected, review)
+    gap()
+    assert.equal(plan().lookupPriority, 0)
+    assert.equal(plan().dueAt, first + DAY)
+    assert.deepEqual(plan().missing, ['soundForm'])
+    assert.deepEqual(ids(plan()), due ? ['sa', 'sd'] : [])
+  }
+})
+
+test('a blocked two-context revisit rotates without closing the lookup or bypassing the sound delay', () => {
+  const session = setup({ ids: 'ab' })
+  const { deck, solve, gap, plan, show, answer, records } = session
+  deck.cards = deck.cards.filter(card => card.senseId !== 's2' || ['mb', 'ua', 'sa', 'sb'].includes(card.id))
+  solve('mb')
+  gap()
+  solve('ua')
+  gap()
+  const first = solve('sb')
+  gap()
+  solve('ua')
+  gap()
+  solve('mb')
+  tapThenWait(session)
+  const rotation = plan()
+  assert.deepEqual(ids(rotation), ['ua'])
+  const practice = show('ua')
+  answer(practice)
+  completeRevisit(records, rotation, practice)
+  assert.equal(plan().lookupPriority, 1)
+  gap()
+  const selected = plan()
+  assert.deepEqual(ids(selected), ['mb'])
+  const review = show('mb')
+  answer(review)
+  completeRevisit(records, selected, review)
+  assert.equal(plan().lookupPriority, 0)
+  assert.equal(plan().dueAt, first + DAY)
+})
+
+test('a later release cannot change which meaning retries advanced the deadline', () => {
+  const session = setup({ ids: 'ab' })
+  const { gap, set, deck, solve, records, now } = session
+  const at = master(session)
+  gap()
+  set(at + 3 * DAY)
+  const checked = solve('mb')
+  const next = pack('abcd', [])
+  next.contentVersion = 'new'
+  const dueAt = previousPackages => createReviewClock(records, next, { previousPackages, now })
+    .snapshot().plans.find(row => row.senseId === 's2').dueAt
+  assert.equal(dueAt([deck]), checked + 7 * DAY)
+  assert.equal(dueAt([]), at + 3 * DAY)
 })
