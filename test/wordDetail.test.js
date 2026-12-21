@@ -234,3 +234,128 @@ test('D02 excludes rejected examples and their resources and prefers approved ex
   assert.equal(open().picture, null)
   assert.equal(open().pronunciation, '')
 })
+
+test('D02 hides unbound homograph readings even if a conflicting example cannot be shown', () => {
+  for (const sameFormId of [true, false]) {
+    const { deck, open, stored } = setup()
+    const text = 'Yesterday I read a book until I was exhausted.'
+    const start = text.indexOf('exhausted')
+    deck.words[1].lemma = deck.forms[2].text = 'read'
+    deck.senses[1].simplerDefinition = 'To understand written words.'
+    const gloss = 'To look at written words and understand them.'
+    deck.examples[0] = {
+      ...deck.examples[0], text, target: { formId: 'past', start, end: start + 9 },
+      lookups: [{ start: 12, end: 16, senseId: 'travel-n', gloss }]
+    }
+    if (!sameFormId) deck.forms.push({ ...deck.forms[2], id: 'read-past' })
+    for (const [id, sentence, ipa] of [
+      ['present', 'I read every day.', '/riːd/'], ['past', 'I read a book last week.', '/red/']
+    ]) {
+      const formId = sameFormId || id === 'present' ? 'trip' : 'read-past'
+      deck.examples.push({
+        id, text: sentence, sourceId: 'original', contextId: 'rail', reviewStatus: 'approved',
+        target: { start: 2, end: 6, formId }, wordAudioId: id, lookups: []
+      })
+      deck.audio.push({ id, exampleId: id, kind: 'word', sourceId: 'original', formId, ipa, accent: 'us' })
+    }
+    deck.cards[0].question.options[0] = { id: 'calm', label: 'read', gloss, senseId: 'travel-n' }
+    for (const order of [0, 1]) {
+      assert.equal(open().pronunciation, '', String(order))
+      assert.equal(open({ optionId: 'calm' }).pronunciation, '')
+      assert.equal(open().gloss, gloss)
+      assert.equal(open().example.word, 'read')
+      deck.examples.reverse()
+    }
+    assert.equal(stored().queries.length, 1) // Same sense on the same card.
+    deck.examples.find(item => item.id === 'past').text += ' I was exhausted.'
+    assert.equal(open().pronunciation, '')
+    assert.equal(open().example.after, ' every day.')
+  }
+})
+
+test('D02 prefers matching US word audio to UK audio and ignores malformed metadata', () => {
+  const { deck, open } = setup()
+  const clip = deck.audio[0]
+  deck.examples.unshift({ ...deck.examples[1], id: 'other', wordAudioId: 'other-clip' })
+  deck.audio.push({ ...clip, exampleId: 'other', id: 'other-clip', accent: 'uk', ipa: '/ˈdʒɜːni/' })
+  assert.equal(open().pronunciation, 'US /ˈdʒɝːni/')
+  deck.examples.reverse()
+  assert.equal(open().pronunciation, 'US /ˈdʒɝːni/')
+  deck.audio.pop()
+  for (const ipa of ['/  /', ['/a/'], null]) {
+    clip.ipa = ipa
+    assert.equal(open().pronunciation, '')
+  }
+  clip.ipa = '/ˈdʒɝːni/'
+  deck.sources[1].license = ''
+  assert.equal(open().pronunciation, '')
+})
+
+test('D02 suppresses unreviewed lookup targets without creating a C05 revisit', () => {
+  for (const status of ['rejected', 'pending']) {
+    for (const group of ['words', 'senses']) {
+      const { deck, open, stored } = setup()
+      deck[group][1].reviewStatus = status
+      const detail = open()
+      assert.equal(detail.gloss, 'A trip from one place to another.')
+      assert.equal(detail.simpler, '')
+      assert.equal(detail.example, null)
+      assert.equal(detail.pronunciation, '')
+      assert.equal(detail.picture, null)
+      assert.deepEqual(stored().queries, [])
+      deck.cards[0].senseId = 'travel-n'
+      deck.cards[0].question.requiresImage = true
+      const requests = []
+      const gate = prepareQuestionImage(deck, 'one', event => requests.push(event))
+      assert.equal(gate.status, 'replace')
+      assert.equal(requests.length, 1)
+    }
+    const { deck, open, stored } = setup()
+    deck.examples[0].lookups[0].reviewStatus = status
+    deck.cards[0].question.options[0].reviewStatus = status
+    assert.equal(open(), null)
+    assert.equal(open({ optionId: 'calm' }), null)
+    assert.deepEqual(stored().queries, [])
+    assert.ok(open({ tokenIndex: 2 }).gloss)
+    assert.equal(stored().queries.length, 1)
+  }
+})
+
+test('D02 invalid image metadata preserves English or replaces a mandatory prompt only once', () => {
+  for (const [field, values] of [['path', [42, { uri: 'x' }, null, '  ']], ['license', [42, {}, null]]]) {
+    for (const value of values) {
+      const { deck, open } = setup()
+      const owner = field === 'path' ? deck.images[0] : deck.sources[1]
+      owner[field] = value
+      const detail = open()
+      assert.equal(detail.picture, null)
+      assert.ok(detail.example && detail.gloss)
+      deck.cards[0].senseId = 'travel-n'
+      deck.cards[0].question.requiresImage = true
+      const requests = []
+      const gate = prepareQuestionImage(deck, 'one', event => requests.push(event))
+      gate.loaded()
+      gate.failed()
+      assert.equal(gate.status, 'replace')
+      assert.deepEqual(requests, [{ cardId: 'one', reason: 'image-unavailable' }])
+    }
+  }
+})
+
+test('D02 honors only boolean image flags and never exposes listening spelling images', () => {
+  const deck = structuredClone(content)
+  const card = deck.cards[0]
+  card.senseId = 'travel-n'
+  const requests = []
+  const gate = () => prepareQuestionImage(deck, card.id, event => requests.push(event))
+  card.question.requiresImage = false
+  assert.equal(gate(), null)
+  for (const invalid of ['false', 1, null]) {
+    card.question.requiresImage = invalid
+    assert.equal(gate().status, 'replace')
+  }
+  card.question.requiresImage = true
+  card.kind = 'listenSpell'
+  assert.equal(gate().status, 'replace')
+  assert.equal(requests.length, 4)
+})
