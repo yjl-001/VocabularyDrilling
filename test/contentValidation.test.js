@@ -420,6 +420,8 @@ test('basic decisions require non-placeholder level and both corpus sources', ()
     r => { r.level.reference = 'TODO' },
     r => { r.frequencies[0].sourceVersion = 'pending' },
     r => { r.frequencies[1].sourceVersion = '[TBD]' },
+    r => { r.level.contentVersion = 'previous' },
+    r => { r.frequencies[0].contentVersion = 'previous' },
     r => { r.level.reviewStatus = 'rejected' },
     r => { r.frequencies[1].reviewStatus = 'draft' }
   ]) {
@@ -535,4 +537,92 @@ test('C02 fallback can verify a larger pool with repeated letters and overlappin
   const content = packageWithForm('guarantee', ['gu', 'a', 'r', 'an', 't', 'e', 'e'])
   content.plans[0].distractors = ['guarant', 'y', 'ed']
   passes(content)
+})
+
+function upsetPackage() {
+  const content = packageWithForm('upset', ['up', 'set'])
+  content.plans[0].distractors = ['set-up']
+  return content
+}
+
+test('two listenSpell examples cannot rely on one shared safe display order', () => {
+  const content = upsetPackage()
+  const { errors } = validateContentPackage(content)
+  assert.match(errors.join('\n'), /w03\/s03\/cards\/b05-q5.*different safe spelling order/)
+  assert.match(errors.join('\n'), /b05-q6.*different safe spelling order/)
+  // IDs differ but C02 compares the visible texts, not the candidate IDs.
+  for (const card of content.cards.slice(5)) {
+    card.candidates = ['set', 'set-up', 'up'].map((text, i) => ({ id: card.id + i, text }))
+  }
+  assert.match(validateContentPackage(content).errors.join('\n'), /different safe spelling order/)
+  for (const card of content.cards) delete card.candidates
+  content.plans[0].distractors.push('sat')
+  passes(content)
+})
+
+test('different listening pools can support a retest even if each has only one safe order', () => {
+  const content = upsetPackage()
+  const form = { ...content.forms[0], id: 'plural', text: 'upsets' }
+  content.forms.push(form)
+  content.policy.senseForms[0].formIds.push(form.id)
+  const plan = { ...content.plans[0], id: 'p-plural', formId: form.id, blocks: ['up', 'sets'], distractors: ['sets-up'] }
+  content.plans.push(plan)
+  const example = content.examples[3]
+  example.text = 'Predict the upsets.'
+  example.target = { formId: form.id, start: 12, end: 18 }
+  example.lookups = [
+    { start: 0, end: 7, gloss: 'Say what will happen.' },
+    { start: 8, end: 11, gloss: 'Which ones.' }
+  ]
+  for (const audio of content.audio.slice(-2)) {
+    Object.assign(audio, { form: form.text, formId: form.id, sentence: example.text, path: 'plural-' + audio.path })
+  }
+  content.cards[3].question.options[0].label = form.text
+  content.cards[6].question.acceptedAnswers = [{ formId: form.id, planId: plan.id, planVersion: plan.planVersion }]
+  passes(content)
+})
+
+function colourSense(wordId, senseId) {
+  return JSON.parse(JSON.stringify(makePackage()).replaceAll('"w06"', '"' + wordId + '"')
+    .replaceAll('"s06"', '"' + senseId + '"').replaceAll('"f06"', '"f2"').replaceAll('"f07"', '"f3"'))
+}
+
+function omitBritishForm(content) {
+  content.forms.pop()
+  content.plans.pop()
+  content.policy.senseForms[0].formIds.pop()
+  content.plans[0].distractors = ['o', 'u', 'r']
+  for (const card of content.cards.slice(4)) {
+    card.question.acceptedAnswers.pop()
+    delete card.candidates
+  }
+}
+
+test('the two reviewed colour identities retain both spellings even when omitted throughout a release', () => {
+  for (const content of [makePackage(), colourSense('w2', 's2')]) {
+    passes(content)
+    omitBritishForm(content)
+    assert.match(validateContentPackage(content).errors.join('\n'), /missing.*colour/)
+  }
+  const verb = colourSense('w2', 's3')
+  omitBritishForm(verb)
+  verb.plans[0].distractors = ['cul', 'ar']
+  passes(verb)
+})
+
+test('a stale nested content version cannot grant or accompany a spelling exemption', () => {
+  for (const locate of [
+    c => c.words[0], c => c.forms[0], c => c.contexts[0], c => c.books[0], c => c.memberships[0],
+    c => c.policy.reviews[0].form, c => c.cards[0].question, c => c.cards[0].question.options[0],
+    c => c.examples[0].target, c => c.examples[0].lookups[0]
+  ]) {
+    const content = exemptPackage()
+    const row = locate(content)
+    row.contentVersion = content.contentVersion
+    passes(content)
+    row.contentVersion = 'previous'
+    for (const mode of ['draft', 'release']) {
+      assert.match(validateContentPackage(content, { mode }).errors.join('\n'), /mismatched contentVersion/, String(locate))
+    }
+  }
 })
