@@ -444,3 +444,51 @@ test('reject invalid references, impossible displays and pools that expose compl
   assert.throws(() => createSpellingCandidates(deck, 'q04', { random: () => 0 }), /No safe/)
   assert.throws(() => createSpellingCandidates(content, 'q2', { random: () => 1 }), /Invalid random/)
 })
+
+test('whole answers at word boundaries and invisible tiles fail before exposure', () => {
+  for (const distractor of ['a color', 'color-', 'some-COLOUR', 'a Color test', 'co\u200blor', 'c\u2060olour']) {
+    const deck = structuredClone(content)
+    deck.plans[0].distractors = [distractor]
+    const { open, records } = setup()
+    assert.throws(() => open(deck), /Invalid spelling (pool|plan)/, distractor)
+    assert.equal(records.stats().exposures, 0)
+  }
+})
+
+test('display checks cover spaced and punctuated subwords without relaxing grading', () => {
+  for (const extras of [['co', 'lor '], [' co ', ' lor'], ['a co', 'LOR-'], ['co', 'lour blue']]) {
+    const deck = structuredClone(content)
+    for (const plan of deck.plans) plan.distractors = extras
+    const { open, records } = setup()
+    const first = open(deck)
+    const order = first.candidates.map(tile => tile.text)
+    assert.ok(order.indexOf(extras[1]) < order.indexOf(extras[0]), JSON.stringify(order))
+    assert.deepEqual(open(deck).candidates, first.candidates)
+    play(records)
+    select(first, ...extras)
+    const grade = first.submit()
+    assert.equal(grade.correct, false)
+    assert.equal(grade.feedback.selected.text, extras.join(''))
+
+    const predealt = setup()
+    const unsafe = ['or', 'our', ...extras, 'col'].map((text, i) => ({ id: 'b' + i, text }))
+    predealt.records.expose('first', deck, 'q2', unsafe)
+    assert.throws(() => predealt.open(deck), /Mismatched spelling instance/)
+  }
+})
+
+test('repair long shuffles deterministically and reject unavoidable repeated answers', () => {
+  const deck = formDeck(['gu', 'a', 'r', 'an', 't', 'e', 'e'], ['guarant', 'y', 'ed'])
+  for (const value of [0.13, 0, 0.5, 0.999]) {
+    const random = () => value
+    const first = createSpellingCandidates(deck, 'q05', { random })
+    const second = createSpellingCandidates(deck, 'q05', { random, previousCandidates: first })
+    assert.notDeepEqual(first, second)
+    for (const candidates of [first, second]) {
+      assert.ok(!visibleSpellings(candidates).includes('guarantee'))
+    }
+  }
+  const { open, records } = setup()
+  assert.throws(() => open(formDeck(['tu', 'tu'], ['to', 'ta'])), /No safe spelling order/)
+  assert.equal(records.stats().exposures, 0)
+})
