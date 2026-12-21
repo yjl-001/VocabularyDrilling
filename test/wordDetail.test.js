@@ -235,34 +235,39 @@ test('D02 excludes rejected examples and their resources and prefers approved ex
   assert.equal(open().pronunciation, '')
 })
 
+function homographSetup(sameFormId) {
+  const { deck, open, stored } = setup()
+  const text = 'Yesterday I read a book until I was exhausted.'
+  const start = text.indexOf('exhausted')
+  deck.words[1].lemma = deck.forms[2].text = 'read'
+  deck.senses[1].simplerDefinition = 'To understand written words.'
+  const gloss = 'To look at written words and understand them.'
+  deck.examples[0] = {
+    ...deck.examples[0], text, target: { formId: 'past', start, end: start + 9 },
+    lookups: [{ start: 12, end: 16, senseId: 'travel-n', gloss }]
+  }
+  if (!sameFormId) deck.forms.push({ ...deck.forms[2], id: 'read-past' })
+  for (const [id, sentence, ipa] of [
+    ['present', 'I read every day.', '/riːd/'], ['past', 'I read a book last week.', '/red/']
+  ]) {
+    const formId = sameFormId || id === 'present' ? 'trip' : 'read-past'
+    deck.examples.push({
+      id, text: sentence, sourceId: 'original', contextId: 'rail', reviewStatus: 'approved',
+      target: { start: 2, end: 6, formId }, wordAudioId: id, lookups: []
+    })
+    deck.audio.push({ id, exampleId: id, kind: 'word', sourceId: 'original', formId, ipa, accent: 'us' })
+  }
+  deck.cards[0].question.options[0] = { id: 'calm', label: 'read', gloss, senseId: 'travel-n' }
+  return { deck, open, stored }
+}
+
 test('D02 hides unbound homograph readings even if a conflicting example cannot be shown', () => {
   for (const sameFormId of [true, false]) {
-    const { deck, open, stored } = setup()
-    const text = 'Yesterday I read a book until I was exhausted.'
-    const start = text.indexOf('exhausted')
-    deck.words[1].lemma = deck.forms[2].text = 'read'
-    deck.senses[1].simplerDefinition = 'To understand written words.'
-    const gloss = 'To look at written words and understand them.'
-    deck.examples[0] = {
-      ...deck.examples[0], text, target: { formId: 'past', start, end: start + 9 },
-      lookups: [{ start: 12, end: 16, senseId: 'travel-n', gloss }]
-    }
-    if (!sameFormId) deck.forms.push({ ...deck.forms[2], id: 'read-past' })
-    for (const [id, sentence, ipa] of [
-      ['present', 'I read every day.', '/riːd/'], ['past', 'I read a book last week.', '/red/']
-    ]) {
-      const formId = sameFormId || id === 'present' ? 'trip' : 'read-past'
-      deck.examples.push({
-        id, text: sentence, sourceId: 'original', contextId: 'rail', reviewStatus: 'approved',
-        target: { start: 2, end: 6, formId }, wordAudioId: id, lookups: []
-      })
-      deck.audio.push({ id, exampleId: id, kind: 'word', sourceId: 'original', formId, ipa, accent: 'us' })
-    }
-    deck.cards[0].question.options[0] = { id: 'calm', label: 'read', gloss, senseId: 'travel-n' }
+    const { deck, open, stored } = homographSetup(sameFormId)
     for (const order of [0, 1]) {
       assert.equal(open().pronunciation, '', String(order))
       assert.equal(open({ optionId: 'calm' }).pronunciation, '')
-      assert.equal(open().gloss, gloss)
+      assert.equal(open().gloss, 'To look at written words and understand them.')
       assert.equal(open().example.word, 'read')
       deck.examples.reverse()
     }
@@ -271,6 +276,54 @@ test('D02 hides unbound homograph readings even if a conflicting example cannot 
     assert.equal(open().pronunciation, '')
     assert.equal(open().example.after, ' every day.')
   }
+})
+
+test('D02 checks sentence readings before choosing among different word accents for read', () => {
+  for (const pastAccent of ['us', 'uk']) {
+    const { deck, open } = homographSetup(true)
+    for (const id of ['present', 'past']) {
+      const example = deck.examples.find(item => item.id === id)
+      const word = deck.audio.find(item => item.id === id)
+      Object.assign(word, { form: 'read', sentence: example.text })
+      example.sentenceAudioId = id + '-sentence'
+      deck.audio.push({
+        ...word, id: example.sentenceAudioId, kind: 'sentence', accent: id === 'past' ? pastAccent : 'us'
+      })
+      if (id === 'past') word.accent = 'uk'
+    }
+    for (const order of ['forward', 'reversed']) {
+      assert.equal(open().pronunciation, '', pastAccent + ' ' + order)
+      assert.equal(open({ optionId: 'calm' }).pronunciation, '')
+      deck.examples.reverse()
+    }
+  }
+})
+
+test('D02 uses only bound sentence metadata for conflicts, never for display', () => {
+  const { deck, open } = setup()
+  const example = deck.examples[1]
+  const word = deck.audio[0]
+  example.sentenceAudioId = 'clip'
+  const sentence = {
+    ...word, id: 'clip', form: 'journey', sentence: example.text, kind: 'sentence', ipa: '/other/'
+  }
+  deck.audio.push(sentence)
+  assert.equal(open().pronunciation, '')
+  for (const change of [
+    { kind: 'word' }, { exampleId: 'night' }, { formId: 'past' }, { form: 'journeys' },
+    { sentence: 'Another journey.' }, { reviewStatus: 'pending' }, { sourceId: 'missing' }
+  ]) {
+    deck.audio[1] = { ...sentence, ...change }
+    assert.equal(open().pronunciation, 'US /ˈdʒɝːni/')
+  }
+  deck.audio[1] = { ...sentence, accent: 'uk', ipa: '/ˈdʒɜːni/' }
+  assert.equal(open().pronunciation, 'US /ˈdʒɝːni/')
+  deck.examples.push({ ...example, id: 'last', text: 'Our train journey lasted a day.',
+    wordAudioId: 'other-clip', sentenceAudioId: null })
+  deck.audio.push({ ...word, exampleId: 'last', id: 'other-clip', accent: 'uk', ipa: '/ˈdʒɜːni/' })
+  assert.equal(open().pronunciation, 'US /ˈdʒɝːni/')
+  deck.audio = [deck.audio[1]]
+  assert.equal(open().pronunciation, '')
 })
 
 test('D02 prefers matching US word audio to UK audio and ignores malformed metadata', () => {
