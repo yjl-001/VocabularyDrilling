@@ -435,3 +435,179 @@ test('staging without a verified commit never contributes withdrawals to release
   assert.throws(() => app.open().rollback('fixture-v2'), /unavailable/)
   assert.deepEqual(app.open().current(), third)
 })
+
+function interruptedInstall(phase) {
+  const app = setup()
+  const { data, storage, open } = app
+  const answers = { 'durable-1': 1 }
+  const key = 'brush_words_progress_v1'
+  data.set(key, { version: LEGACY_VERSION, current: 0, answers })
+  const write = storage.setStorageSync
+  storage.setStorageSync = (name, value) => {
+    if (name.includes(phase)) throw new Error('interrupted')
+    write(name, value)
+  }
+  assert.throws(() => open().install(first()), /interrupted/)
+  assert.equal(open().current(), null)
+  storage.setStorageSync = write
+  // The legacy page can still answer and query. New events can also change
+  // the order of A04 records originally reconstructed from progress alone.
+  data.set(key, { version: LEGACY_VERSION, current: 1, answers: { ...answers, 'subtle-1': 1 } })
+  const event = { contentVersion: LEGACY_VERSION, cardId: 'subtle-1' }
+  data.set('brush_words_events_v1', [
+    { ...event, type: 'answer_submit', time: 30, selected: 1, correct: true },
+    { ...event, type: 'gloss_tap', time: 40, location: 'sentence', word: 'voice' }
+  ])
+  return app
+}
+
+test('an interrupted first activation imports subsequent answers, position and pending lookups exactly once', () => {
+  for (const phase of [':package:', ':commit:']) {
+    const { open, data, records } = interruptedInstall(phase)
+    const original = records().history()[0]
+    open().install(first())
+    const history = records().history()
+    assert.equal(records().stats().submitted, 2)
+    assert.equal(records().getPosition().index, 1)
+    assert.deepEqual(records().getInstance(original.instanceId), original)
+    const updated = history.find(item => item.question.cardId === 'subtle-1')
+    assert.equal(updated.attempt.submittedAt, 30)
+    assert.equal(updated.queries[0].form, 'voice')
+    assert.equal(updated.queries[0].pending, true)
+    records().setQueryPending(updated.instanceId, '0', false)
+    const saved = structuredClone(data)
+    open().install(first())
+    assert.deepEqual(data, saved)
+    open().install(second())
+    assert.equal(records().stats().submitted, 2)
+    assert.equal(records().getInstance(updated.instanceId).queries[0].pending, false)
+  }
+})
+
+test('interruption while refreshing the first migration keeps the committed history readable', () => {
+  for (const stage of ['snapshot', 'commit']) {
+    const { open, storage, records } = interruptedInstall(':package:')
+    const original = records().history()
+    const write = storage.setStorageSync
+    storage.setStorageSync = (name, value) => {
+      if (name.endsWith(':' + stage)) throw new Error('refresh failed')
+      write(name, value)
+    }
+    assert.throws(() => open().install(first()), /refresh failed/)
+    assert.equal(open().current(), null)
+    assert.deepEqual(records().history(), original)
+    storage.setStorageSync = write
+    open().install(first())
+    assert.equal(records().stats().submitted, 2)
+  }
+})
+
+test('a stale or conflicting source cannot silently drop a previously migrated answer', () => {
+  const { data, open, records } = interruptedInstall(':commit:')
+  data.get('brush_words_progress_v1').answers['durable-1'] = 0
+  const original = records().history()
+  assert.throws(() => open().install(first()), /legacy/i)
+  assert.equal(open().current(), null)
+  assert.deepEqual(records().history(), original)
+})
+
+test('a renamed form retains its owner, spelling and every direct alias through a chain of renames', () => {
+  const { open } = setup()
+  open().install(first())
+  const next = second()
+  delete next.formMappings
+  assert.throws(() => open().install(next), /form|identity/i)
+  open().install(second())
+  const third = second()
+  third.contentVersion = 'fixture-v3'
+  third.formMappings[0].toFormId = 'f3'
+  assert.throws(() => open().install(third), /form|identity/i)
+  assert.throws(() => setup().open().install(third), /form|identity/i)
+  third.forms[3].id = 'f4-next'
+  third.formMappings[0].toFormId = 'f4-next'
+  third.formMappings.push({ fromFormId: 'f4-new', text: 'colored', toFormId: 'f4-next' })
+  const current = open().install(third)
+  for (const formId of ['f4', 'f4-new', undefined]) {
+    assert.equal(resolveForm(current, { formId, form: 'colored', wordId: 'w2' }).id, 'f4-next')
+  }
+})
+
+test('every later package carries all withdrawals even if the device never installed the original', () => {
+  const { open } = setup()
+  open().install(second())
+  const third = second()
+  third.contentVersion = 'fixture-v3'
+  delete third.withdrawnCardIds
+  assert.throws(() => open().install(third), /withdrawal|identity/i)
+  third.withdrawnCardIds = ['q2']
+  const other = setup()
+  other.open().install(open().install(third))
+  const fourth = { ...third, contentVersion: 'fixture-v4', withdrawnCardIds: [] }
+  fourth.cards.push(first().cards[1])
+  assert.throws(() => other.open().install(fourth), /identity/i)
+})
+
+test('an orphan context cannot block exhaustion after the only card in that context is withdrawn', () => {
+  const { open, records } = setup()
+  const pack = first()
+  pack.contexts.push({ id: 'c26', senseId: 's1', scene: 'Travel' })
+  pack.examples.push({ ...pack.examples[0], id: 'e26', contextId: 'c26', text: 'The durable boots lasted many trips.' })
+  for (const index of [1, 2, 26]) {
+    const card = structuredClone(pack.cards[0])
+    const usage = index === 2
+    Object.assign(card, {
+      id: 'durable' + index, exampleIds: ['e' + index], contextId: 'c' + index, senseId: 's1',
+      kind: usage ? 'cloze' : 'definition', dimension: usage ? 'usage' : 'meaning'
+    })
+    card.question.options[0] = { id: 'o1', label: usage ? 'durable' : 'Able to last.', senseId: 's1', gloss: 'Long-lasting.' }
+    card.question.options[1] = content.cards[0].question.options[1]
+    pack.cards.push(card)
+  }
+  open().install(pack)
+  const next = structuredClone(pack)
+  next.contentVersion = 'fixture-v2'
+  next.withdrawnCardIds = [next.cards.pop().id]
+  assert.throws(() => open().install(next), /context/i)
+  assert.deepEqual(open().current(), pack)
+  next.contexts.pop()
+  next.examples.pop()
+  const current = open().install(next)
+  const store = records()
+  store.expose('intro', current, 'durable1')
+  store.skip('intro')
+  store.expose('usage', current, 'durable2')
+  store.submit('usage', { optionId: 'o1', correct: true })
+  for (let i = 0; i < 8; i++) {
+    store.expose('other' + i, current, 'q1')
+    store.skip('other' + i)
+  }
+  store.expose('retry', current, 'durable1')
+  store.submit('retry', { optionId: 'o1', correct: true })
+  const packages = [open().readVersion(next.contentVersion)]
+  const sense = buildMastery(store.history(), { packages }).senses.find(row => row.senseId === 's1')
+  assert.equal(sense.meaning.instanceId, 'retry')
+})
+
+test('a torn refresh marker can be repaired against the exact source on restart', () => {
+  const { open, storage, records } = interruptedInstall(':commit:')
+  const write = storage.setStorageSync
+  storage.setStorageSync = (name, value) => {
+    if (name.endsWith(':commit')) value.data = null
+    write(name, value)
+  }
+  assert.throws(() => open().install(first()), /Unreadable/)
+  assert.equal(open().current(), null)
+  storage.setStorageSync = write
+  open().install(first())
+  assert.equal(records().stats().submitted, 2)
+  assert.equal(records().history().flatMap(row => row.queries)[0].pending, true)
+})
+
+test('a practice-only cloze cannot keep an unreachable context in the replay catalog', () => {
+  const pack = first()
+  pack.cards[0].dimension = 'practice'
+  assert.throws(() => setup().open().install(pack), /dimension/i)
+  const exempt = first()
+  exempt.spellingPolicies = [{ senseId: 's2', wordId: 'w2', mode: 'exempt', reviewIds: ['mock'] }]
+  assert.throws(() => setup().open().install(exempt), /exempt/i)
+})
