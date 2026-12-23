@@ -1,0 +1,78 @@
+.books-page {
+  padding: 45rpx 40rpx calc(60rpx + env(safe-area-inset-bottom));
+  background: #f3f0e8;
+  min-height: 100vh;
+  box-sizing: border-box;
+  color: #213b34;
+  font: 26rpx/1.5 sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.header, .label, .summary, .title, .stats, .details, .reason {
+  display: flex;
+  align-items: center;
+}
+.header, .details, .reason { justify-content: space-between; }
+.label { font-size: 30rpx; font-weight: 600; }
+.bookmark {
+  height: 20rpx;
+  border: 11rpx solid #a7482a;
+  border-top: none;
+  border-bottom-color: transparent;
+  margin-right: 16rpx;
+}
+.selection-count, .note, .foot, .details, .metric, .code { color: #53695e; }
+.summary { align-items: baseline; margin: 6rpx 0; }
+.total, .value { font: bold 96rpx/1.15 Georgia, serif; }
+.unit { margin-left: 12rpx; }
+.mastered { margin-left: auto; font-size: 30rpx; color: #285e46; }
+.instructions { margin: 36rpx 0 20rpx; border-top: 2rpx solid #b9c6bb; padding-top: 30rpx; }
+.warning { color: #a7482a; font-weight: bold; }
+.book {
+  background: #fdfbf6;
+  border: 2rpx solid #c4d0c6;
+  border-radius: 20rpx;
+  overflow: hidden;
+  margin-bottom: 24rpx;
+}
+.selected { border-color: #285e46; }
+.books-page button {
+  padding: 0;
+  width: 100%;
+  margin: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border-radius: 0;
+  font: inherit;
+}
+.books-page button::after { border: none; }
+.books-page .choose { padding: 28rpx; }
+.name { font-size: 35rpx; font-weight: 600; }
+.code { margin-left: 14rpx; font: bold 24rpx Georgia, serif; }
+.state { margin-left: auto; font-size: 25rpx; }
+.check {
+  margin-left: 12rpx;
+  border: 2rpx solid #819085;
+  width: 42rpx;
+  height: 42rpx;
+  text-align: center;
+  border-radius: 50%;
+  font: bold 30rpx/42rpx sans-serif;
+}
+.selected .check { background: #285e46; border-color: #285e46; color: white; }
+.stats { margin-top: 28rpx; }
+.metric { flex: 1; font-size: 25rpx; }
+.value { display: block; color: #213b34; font-size: 38rpx; margin-top: 6rpx; }
+.books-page .details {
+  display: flex;
+  border-top: 1px solid #dce3d9;
+  padding: 19rpx 28rpx;
+  color: #53695e;
+}
+.action { color: #a7482a; }
+.reasons { padding: 0 28rpx 18rpx; }
+.reason { padding: 5rpx 0; }
+.foot { display: block; margin-top: 34rpx; line-height: 1.7; }
+.error { padding: 120rpx 0; text-align: center; }
+.books-page .retry { margin-top: 30rpx; text-align: center; color: white; background: #285e46; padding: 22rpx; }
+.books-page .pressed { background: #e0eade; }
