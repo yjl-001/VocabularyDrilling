@@ -198,3 +198,54 @@ test('a valid listening miss lowers both current book counts without clearing hi
   assert.equal(start().initial.combined.mastered, 0)
   assert.ok(buildProgressStages(records.history()).everMasteredSenseIds.includes(review.senseId))
 })
+
+test('saving both books must read back the preference, even if a missing entry would default to both', () => {
+  const { storage, entries, start, load } = session()
+  const page = createBooksPage(load)
+  page.setData = update => Object.assign(page.data, update)
+  const addIelts = () => page.toggleBook({ currentTarget: { dataset: { id: 'ielts' } } })
+  const write = storage.setStorageSync
+  for (const failedWrite of [
+    () => {}, key => entries.delete(key), key => write(key, ''),
+    key => write(key, { storageVersion: 2, data: { bookIds: BOTH } }),
+    key => write(key, { storageVersion: 1, data: { bookIds: ['ielts'] } })
+  ]) {
+    start().save(['cet6'])
+    page.onShow()
+    storage.setStorageSync = failedWrite
+    addIelts()
+    assert.match(page.data.message, /未保存/)
+    assert.deepEqual(page.data.selection.bookIds, ['cet6'])
+    storage.setStorageSync = write
+    addIelts()
+    assert.equal(page.data.message, '')
+    assert.deepEqual(page.data.selection.bookIds, BOTH)
+    assert.deepEqual(start().initial.bookIds, BOTH)
+  }
+})
+
+test('members need a unique active book with the exact inventory source and a valid primary word', () => {
+  for (const change of [
+    pack => { pack.books = [] },
+    pack => pack.books.pop(),
+    pack => pack.books.push({ ...pack.books[0] }),
+    pack => { pack.books[0].sourceId = 'different' },
+    pack => { pack.books[0].sha256 = '0'.repeat(64) },
+    pack => { pack.memberships[0] = { bookId: 'cet6', text: 'durable' } },
+    pack => { pack.memberships[0].wordId = 'missing' },
+    pack => pack.memberships.push({ ...pack.memberships[0] }),
+    pack => { pack.senses[0].primary = false }
+  ]) {
+    const { input, start, entries } = session()
+    change(input.content)
+    assert.throws(start, /book|membership/i)
+    assert.deepEqual(entries, base.entries)
+  }
+  const { input, start } = session()
+  input.content.books.pop()
+  delete input.content.books[0].sha256
+  input.content.memberships = input.content.memberships.filter(row => row.bookId === 'cet6')
+  const { books, combined } = start().initial
+  assert.deepEqual(books.map(book => book.total), [2, 0])
+  assert.deepEqual(combined, { total: 2, mastered: 1, overlap: 0 })
+})
