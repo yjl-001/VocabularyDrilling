@@ -1,0 +1,348 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createLearningRecords } = require('../lib/learningRecords')
+const { createContentUpgrades } = require('../lib/contentUpgrade')
+const { createReviewClock } = require('../lib/reviewClock')
+const { createRevisitClock } = require('../lib/outsideRevisits')
+const { validateContentPackage } = require('../lib/contentValidation')
+const { recordLookup } = require('../lib/activeLookups')
+const { createChoice } = require('../lib/choice')
+const { buildWordPool } = require('../lib/wordPool')
+const { makePackage } = require('./fixtures/validationPackage')
+
+const DAY = 86400000
+const OPTIONS = { bookIds: ['cet6'] }
+const SHIP = { form: 'ship', sentence: 'Pick ship color.', gloss: 'A large boat.' }
+
+// Two synthetic B05 fixtures with mock approvals. The source is in CET6,
+// the other word only in IELTS. Start with or without a reviewed binding.
+function pack({ target = true, bound = target, version = 'initial' } = {}) {
+  const deck = makePackage()
+  deck.contentVersion = version
+  deck.books.push({ ...deck.books[0], id: 'ielts' })
+  const example = deck.examples[0]
+  example.text = SHIP.sentence
+  const mapping = bound ? { senseId: 's03' } : {}
+  Object.assign(example.lookups[1], { end: 9, gloss: SHIP.gloss, ...mapping })
+  Object.assign(example.target, { start: 10, end: 15 })
+  for (const audio of deck.audio.slice(0, 2)) audio.sentence = example.text
+  Object.assign(deck.cards[1].question.options[1], { label: 'ship', gloss: SHIP.gloss, ...mapping })
+  if (!target) return deck
+
+  const original = makePackage('q03')
+  const tables = ['contexts', 'examples', 'images', 'audio', 'cards']
+  const rename = new Map(tables.flatMap(key => original[key].map(item => [item.id, 'ship-' + item.id])))
+  const extra = JSON.parse(JSON.stringify(original, (_, value) => rename.get(value) || value))
+  extra.memberships[0].bookId = 'ielts'
+  for (const item of [...extra.audio, ...extra.images]) item.path = 'ship/' + item.path
+  for (const key of [...tables, 'words', 'forms', 'senses', 'plans', 'memberships', 'spellingPolicies']) {
+    deck[key].push(...extra[key])
+  }
+  deck.policy.senseForms.push(...extra.policy.senseForms)
+  return deck
+}
+
+function setup() {
+  const data = new Map()
+  let time = 1
+  const now = () => time++
+  const storage = {
+    getStorageInfoSync: () => ({ keys: [...data.keys()] }),
+    getStorageSync: key => data.get(key),
+    setStorageSync: (key, value) => data.set(key, value)
+  }
+  const open = () => createLearningRecords(storage, now)
+  const upgrades = createContentUpgrades(storage)
+  const releases = new Set()
+  function install(content) {
+    const installed = upgrades.install(content)
+    releases.add(installed.contentVersion)
+    return installed
+  }
+  const clock = (options = {}) => {
+    const current = upgrades.current()
+    const previousPackages = [...releases].filter(id => id !== current.contentVersion).map(id => upgrades.readVersion(id))
+    return createRevisitClock(open(), current, { now, ...OPTIONS, previousPackages, ...options })
+  }
+  const target = options => clock(options).snapshot().plans.find(plan => plan.senseId === 's03')
+  const tap = (id, option = false) => {
+    const content = upgrades.current()
+    const card = content.cards[option ? 1 : 0]
+    const [exampleId] = card.exampleIds
+    const choice = createChoice(content, card.id)
+    const optionId = option ? 'o1' : null
+    const entry = option ? choice.lookupOption(optionId) : choice.lookupToken(exampleId, 2)
+    assert.equal(entry.text, SHIP.form)
+    open().expose(id, content, card.id)
+    return recordLookup(open(), content, id, { trigger: 'tap', view: 'current', entry, exampleId, optionId })
+  }
+  const submit = id => open().submit(id, { optionId: 'o0', correct: true })
+  const gap = () => {
+    for (let i = 0; i < 8; i++) open().expose('gap-' + now(), upgrades.current(), 'b05-q0')
+  }
+  return { clock, target, tap, open, upgrades, install, submit, gap, data, storage, advance: n => { time += n } }
+}
+
+test('approved original sentence and option are read-only recaps, never C03 evidence or membership', () => {
+  const { install, open, tap, clock, target, data } = setup()
+  const initial = install(pack({ target: false }))
+  assert.deepEqual(validateContentPackage(initial).errors, [])
+  tap('a')
+  tap('a')
+  tap('b', true)
+  const before = structuredClone(data)
+  const { recaps, plans, mastery, pool } = clock().snapshot()
+  assert.deepEqual(recaps, [SHIP, { ...SHIP, sentence: 'Show this color.' }])
+  assert.equal(target(), undefined)
+  assert.deepEqual(plans.map(plan => plan.senseId), ['s06'])
+  assert.deepEqual(mastery.senses.map(state => state.senseId), ['s06'])
+  assert.deepEqual(pool.combined, { total: 1, mastered: 0 })
+  assert.throws(() => clock().expose('recap', recaps[0].cardId), /not eligible/)
+  clock().completeRevisit(recaps[0], 'a')
+  assert.equal(open().getInstance('a').queries[0].pending, true)
+  assert.deepEqual(clock().snapshot().recaps, recaps)
+  assert.deepEqual(data, before)
+})
+
+test('an explicit mapping promotes the correct sense once across upgrades and rollback', () => {
+  const { install, open, tap, clock, target, submit, upgrades, gap } = setup()
+  install(pack({ target: false }))
+  tap('a')
+  tap('b', true)
+  const saved = open().getInstance('a')
+  const next = install(pack({ version: 'expanded' }))
+  assert.deepEqual(validateContentPackage(next).errors, [])
+  assert.deepEqual(clock().snapshot().recaps, [])
+  const plan = target()
+  assert.equal(plan.fromBook, false)
+  assert.equal(plan.fromQuery, true)
+  assert.equal(plan.lookupPriority, 2)
+  assert.equal(plan.revisit.kind, 'meaning')
+  assert.equal(plan.revisit.sources.length, 2)
+  assert.deepEqual(plan.cards.map(card => card.cardId), ['ship-b05-q0', 'ship-b05-q1'])
+  const pool = clock().snapshot().pool
+  const original = buildWordPool(next, OPTIONS)
+  for (const key of ['memberships', 'combined', 'perBook', 'wordIds']) assert.deepEqual(pool[key], original[key])
+  const both = clock({ bookIds: ['ielts', 'cet6'] }).snapshot()
+  assert.equal(both.plans.filter(p => p.senseId === plan.senseId).length, 1)
+  assert.equal(both.pool.combined.total, 2)
+  assert.deepEqual(open().getInstance('a'), saved)
+  upgrades.rollback('initial')
+  assert.equal(target(), undefined)
+  assert.equal(clock().snapshot().recaps.length, 2)
+  upgrades.rollback('expanded')
+  assert.deepEqual(target(), plan)
+  clock().expose('practice', plan.cards[0].cardId)
+  clock().completeRevisit(plan, 'practice')
+  assert.equal(target().lookupPriority, 2)
+  submit('practice')
+  clock().completeRevisit(plan, 'practice')
+  clock().completeRevisit(plan, 'practice')
+  for (const source of ['a', 'b']) assert.equal(open().getInstance(source).queries[0].pending, false)
+  assert.deepEqual(open().getInstance('a').queries[0], { ...saved.queries[0], pending: false })
+  assert.equal(target().lookupPriority, 0)
+  assert.equal(target().revisit, undefined)
+  assert.equal(target().remainingCards, 8)
+  gap()
+  assert.ok(target().cards.some(card => card.cardId === 'ship-b05-q1'))
+  assert.deepEqual(clock().snapshot().pool.combined, original.combined)
+})
+
+test('no spelling-only inference, alternative meaning, unreviewed text or withdrawn exercise', () => {
+  const { install, tap, clock, target, open } = setup()
+  const initial = install(pack({ bound: false }))
+  tap('a')
+  assert.equal(target(), undefined)
+  assert.deepEqual(clock().snapshot().recaps, [SHIP])
+  const inBook = target({ bookIds: ['ielts'] })
+  assert.equal(inBook.lookupPriority, 0)
+  assert.ok(inBook.cards.length)
+  for (const change of [
+    deck => { deck.examples[0].reviewId = '' },
+    deck => { deck.examples[0].lookups[1].reviewStatus = 'rejected' },
+    deck => { deck.examples[0].lookups[1].gloss = '未审' },
+    deck => { deck.sources[0].reviewStatus = 'draft' },
+    deck => { deck.examples[0].lookups.push({ ...deck.examples[0].lookups[1], senseId: 's03' }) }
+  ]) {
+    const candidate = structuredClone(initial)
+    change(candidate)
+    const snapshot = createRevisitClock(open(), candidate, OPTIONS).snapshot()
+    assert.deepEqual(snapshot.recaps, [])
+    assert.ok(snapshot.plans.every(p => !p.fromQuery))
+  }
+  const partial = pack({ version: 'withdrawn' })
+  partial.withdrawnCardIds = ['ship-b05-q0', 'ship-b05-q1']
+  partial.cards = partial.cards.filter(c => !partial.withdrawnCardIds.includes(c.id))
+  partial.contexts = partial.contexts.filter(c => !['ship-b05-c0', 'ship-b05-c1'].includes(c.id))
+  partial.examples = partial.examples.filter(e => !['ship-b05-c0', 'ship-b05-c1'].includes(e.contextId))
+  install(partial)
+  assert.equal(target(), undefined)
+  assert.deepEqual(clock().snapshot().recaps, [SHIP])
+  assert.equal(open().getInstance('a').queries[0].pending, true)
+})
+
+test('a mapped request survives a gloss edit and a temporarily unavailable clock without recycling its sentence', () => {
+  const { install, tap, clock, target, open } = setup()
+  install(pack())
+  tap('a')
+  const revised = pack({ version: 'edited' })
+  revised.examples[0].lookups[1].gloss = 'A boat for the open sea.'
+  const clone = revised.examples.find(example => example.id === 'ship-b05-e0')
+  Object.assign(clone, { text: 'Pick ship color!', target: { formId: 'f03', start: 5, end: 9 } })
+  for (const audio of revised.audio.filter(a => a.exampleId === clone.id)) audio.sentence = clone.text
+  revised.cards.find(c => c.id === 'ship-b05-q0').questionVersion++
+  install(revised)
+  assert.deepEqual(target().cards.map(c => c.cardId), ['ship-b05-q1'])
+  assert.throws(() => clock().expose('same', 'ship-b05-q0'), /not eligible/)
+  const unavailable = clock({ available: () => false }).snapshot()
+  assert.deepEqual(unavailable.recaps, [])
+  assert.ok(unavailable.plans.every(p => !p.cards.length))
+  assert.equal(open().getInstance('a').queries[0].pending, true)
+})
+
+test('newly bound taps use the exposure counter even after interrupted writes and a clock rollback', () => {
+  const { install, tap, clock, target, open, storage, advance, submit } = setup()
+  install(pack({ target: false }))
+  tap('a')
+  const latest = install(pack({ version: 'expanded' }))
+  const plan = target()
+  const [choice] = plan.cards
+  open().expose('early', latest, choice.cardId)
+  submit('early')
+  clock().completeRevisit(plan, 'early')
+  assert.equal(target().lookupPriority, 1)
+  const write = storage.setStorageSync
+  storage.setStorageSync = (key, value) => {
+    if (key.endsWith(':instance:a')) throw new Error('disk full')
+    write(key, value)
+  }
+  advance(100)
+  const options = { previousPackages: [latest] }
+  assert.throws(() => clock(options), /Ambiguous/)
+  // Different cards must separate the early exposure and the real visit.
+  for (let i = 0; i < 8; i++) open().expose('gap-' + i, latest, 'b05-q0')
+  const retry = target()
+  assert.throws(() => clock().expose('retry', retry.cards[0].cardId), /disk full/)
+  assert.equal(open().getInstance('retry'), null)
+  storage.setStorageSync = write
+  clock().expose('retry', retry.cards[0].cardId)
+  tap('late', true)
+  advance(-50)
+  submit('retry')
+  clock().completeRevisit(target(), 'early')
+  assert.ok(open().getInstance('a').queries[0].pending)
+  clock().completeRevisit(retry, 'retry')
+  assert.equal(open().getInstance('a').queries[0].pending, false)
+  assert.equal(open().getInstance('late').queries[0].pending, true)
+})
+
+test('a mastered outside lookup only increases review priority and preserves the scheduled due date', () => {
+  const { install, tap, clock, target, open, gap, advance, submit } = setup()
+  const current = install(pack())
+  const all = { bookIds: ['cet6', 'ielts'] }
+  for (const index of [0, 1, 2, 6, 5]) {
+    const id = 'p' + index
+    const cardId = 'ship-b05-q' + index
+    const card = current.cards.find(c => c.id === cardId)
+    const blocks = card.candidates || []
+    clock(all).expose(id, cardId, blocks)
+    if (!blocks.length) submit(id)
+    else {
+      open().audio(id, { playbackId: 'play', kind: 'sentence', exampleId: card.exampleIds[0], played: true })
+      const blockIds = ['sh', 'ip'].map(text => blocks.find(b => b.text === text).id)
+      open().submit(id, { blockIds, correct: true })
+    }
+    gap()
+    if (index === 6) advance(DAY)
+  }
+  const due = target(all).dueAt
+  const before = clock().snapshot()
+  assert.deepEqual(before.mastery.masteredSenseIds, ['s03'])
+  assert.equal(target(), undefined)
+  tap('after')
+  const after = clock().snapshot()
+  assert.deepEqual(after.mastery.masteredSenseIds, before.mastery.masteredSenseIds)
+  assert.deepEqual(after.pool.combined, before.pool.combined)
+  assert.equal(target().revisit.kind, 'review')
+  assert.equal(target().lookupPriority, 1)
+  assert.equal(target().dueAt, due)
+  assert.ok(target().cards.every(c => c.reason === 'review'))
+})
+
+test('A04 Chinese history stays sealed until the same occurrence has a reviewed English gloss', () => {
+  const { install, clock, open, data } = setup()
+  const { LEGACY_VERSION, cards } = require('../lib/legacySample')
+  const { content } = require('./fixtures/identity')
+  const event = {
+    contentVersion: LEGACY_VERSION, type: 'gloss_tap', cardId: 'durable-1',
+    time: 1, location: 'sentence', word: 'boots'
+  }
+  data.set('brush_words_events_v1', [event])
+  install(pack())
+  assert.deepEqual(clock().snapshot().recaps, [])
+  const saved = open().history()[0]
+  assert.equal(saved.queries[0].pending, true)
+  const revision = pack({ version: 'reviewed' })
+  for (const key of ['words', 'senses', 'contexts', 'forms']) revision[key].push(content[key][0])
+  const sentence = cards[0].sentence
+  const gloss = 'Shoes that also cover your ankles.'
+  revision.examples.push({
+    ...content.examples[0], sourceId: 'test', reviewStatus: 'approved', reviewId: 'mock-boots',
+    lookups: [{ start: 12, end: 17, gloss }]
+  })
+  install(revision)
+  assert.deepEqual(clock().snapshot().recaps, [{ form: 'boots', sentence, gloss }])
+  assert.deepEqual(open().history()[0], saved)
+  assert.deepEqual(data.get('brush_words_events_v1'), [event])
+})
+
+test('a missing reviewed recording holds back outside practice without disabling the selected book', () => {
+  const { install, tap, clock, target, open } = setup()
+  const payload = pack()
+  payload.audio.find(clip => clip.id === 'ship-s0').reviewStatus = 'draft'
+  const installed = install(payload)
+  tap('a')
+  assert.equal(target(), undefined)
+  const snapshot = clock().snapshot()
+  assert.deepEqual(snapshot.recaps, [SHIP])
+  assert.equal(snapshot.plans.length, 1)
+  assert.equal(snapshot.plans[0].senseId, 's06')
+  assert.deepEqual(snapshot.plans, createReviewClock(open(), installed, OPTIONS).snapshot().plans.filter(p => p.fromBook))
+  const selected = target({ bookIds: ['ielts'] })
+  assert.ok(selected.cards.length)
+  assert.equal(selected.lookupPriority, 0)
+})
+
+test('a completed request keeps its identity after its original gloss changes and the mapping is removed', () => {
+  const { install, tap, clock, target, submit, open } = setup()
+  install(pack({ target: false }))
+  tap('a')
+  const expanded = pack({ version: 'expanded' })
+  expanded.examples[0].lookups[1].gloss = 'A boat for the open sea.'
+  install(expanded)
+  const selected = target()
+  clock().expose('new', selected.cards[0].cardId)
+  submit('new')
+  clock().completeRevisit(selected, 'new')
+  const next = structuredClone(expanded)
+  next.contentVersion = 'newest'
+  next.examples[0].lookups[1] = { start: 5, end: 9, gloss: 'A boat for the open sea.' }
+  install(next)
+  assert.equal(target().lookupPriority, 0)
+  assert.equal(target().senseId, 's03')
+  assert.equal(open().getInstance('a').queries[0].gloss, SHIP.gloss)
+  assert.deepEqual(clock().snapshot().recaps, [])
+})
+
+test('a conflicting binding cannot move a stored pending request into a different approved sense', () => {
+  const { open, tap, install } = setup()
+  const initial = install(pack())
+  tap('a')
+  const next = pack({ version: 'wrong' })
+  next.examples[0].lookups[1].senseId = 's06'
+  const snapshot = createRevisitClock(open(), next, { ...OPTIONS, previousPackages: [initial] }).snapshot()
+  assert.deepEqual(snapshot.recaps, [SHIP])
+  assert.equal(snapshot.plans.length, 1)
+  assert.equal(snapshot.plans[0].lookupPriority, 0)
+  assert.ok(open().getInstance('a').queries[0].pending)
+})
