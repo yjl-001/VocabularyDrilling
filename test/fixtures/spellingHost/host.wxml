@@ -1,0 +1,10 @@
+<view class="page {{narrow ? 'narrow' : ''}}">
+  <view class="header"><view class="bookmark"></view> SPELLING PRACTICE</view>
+  <view class="prompt">
+    <text class="sentence">{{before}}<text class="target">{{word}}</text>{{after}}</text>
+    <text class="definition">{{definition}}</text>
+  </view>
+  <spelling-control id="spelling" bind:graded="graded" />
+  <text class="reason" wx:if="{{reason}}">{{reason}}</text>
+  <button wx:if="{{reason}}" class="next" bindtap="next">Next example →</button>
+</view>

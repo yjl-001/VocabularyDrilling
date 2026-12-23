@@ -1,0 +1,18 @@
+page { background: #f3f0e8; color: #213b34; }
+.page {
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 36rpx 40rpx calc(50rpx + env(safe-area-inset-bottom));
+  min-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+.narrow { max-width: 320px; }
+.header { display: flex; align-items: center; font: bold 22rpx sans-serif; letter-spacing: 3rpx; color: #285e46; }
+.bookmark { height: 19rpx; border: 11rpx solid #a7482a; border-top: none; border-bottom-color: transparent; margin-right: 16rpx; }
+.prompt { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 40rpx 0; }
+.sentence { font: 50rpx/1.35 Georgia, serif; word-break: normal; }
+.target { color: #a7482a; font-weight: bold; }
+.definition { margin-top: 20rpx; font: italic 33rpx/1.4 Georgia, serif; color: #53695e; }
+.reason { margin-top: 28rpx; font: 30rpx/1.4 sans-serif; color: #435d51; }
+.next { margin: 40rpx 0 0 auto; font: 600 28rpx/2.6 sans-serif; background: #285e46; color: #fff; }
