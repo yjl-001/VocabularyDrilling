@@ -62,7 +62,7 @@ module.exports = [
   {
     contextId: 'b6c3', exampleId: 'b6e3', senseId: 's1', entry: 'polymer', slot: 0,
     scene: 'After years of daily use, the case still protects my phone.',
-    explanation: 'A durable case holds up to everyday knocks while adding little weight.',
+    explanation: 'The case can take everyday knocks for years. The word “light” tells us it also weighs very little.',
     glosses: {
       this: 'The particular one being shown.', flexible: 'Able to bend.',
       polymer: 'A material like plastic made of long chains of tiny parts.',
@@ -155,9 +155,9 @@ module.exports = [
     },
     cards: [
       {
-        id: 'b6q12', kind: 'cloze', answer: 'C',
+        id: 'b6q12', questionVersion: 2, kind: 'cloze', answer: 'C',
         options: [
-          ['noise', 'Sound that can disturb you.', 'Sunset changes how much you can see. It can still be noisy outside.'],
+          ['humidity', 'The amount of water in the air.', 'The air can be damp or dry after sunset. The camera adjusts as the scene gets darker.'],
           ['heat', 'A high temperature.', 'The problem after sunset is seeing the subject. The air can still be warm.'],
           ['light', 'What allows you to see objects.'],
           ['speed', 'How fast something moves.', 'The picture can get dark even when the camera stays still.']
@@ -177,10 +177,10 @@ module.exports = [
   {
     contextId: 'b6c8', exampleId: 'b6e8', senseId: 'sbqn4fu', entry: 'light', slot: 1,
     scene: 'A school plans bigger windows.',
-    explanation: 'Sunshine can help students focus and let the school use fewer electric lamps.',
+    explanation: 'Daylight through the windows may help students focus and let the school use less electricity.',
     glosses: {
       access: 'The chance to have or use something.', to: 'Links access with what is available.',
-      natural: 'Coming from nature, here the sun.', in: 'Inside.',
+      natural: 'Coming from nature, here from the sky.', in: 'Inside.',
       classrooms: 'Rooms where students learn.', may: 'Shows a possible result.',
       improve: 'Make better.', students: 'People learning at school.',
       concentration: 'The ability to keep your mind on one thing.', and: 'Joins two possible results.',
@@ -223,8 +223,8 @@ module.exports = [
   },
   {
     contextId: 'b6c10', exampleId: 'b6e10', senseId: 'sb9ne6o8', entry: 'unnecessary', slot: 0,
-    scene: 'A mild day calls for just one extra layer.',
-    explanation: 'A thin jacket adds little weight, while thick boots would be more than you need.',
+    scene: 'We want to keep the weight of our packs down.',
+    explanation: 'The jacket weighs very little. The heavy boots would add extra weight to your pack.',
     glosses: {
       bring: 'Take something with you.', a: 'One, without saying which one.',
       jacket: 'A short coat.', but: 'Introduces a contrast.', heavy: 'Weighing a lot.',
@@ -233,21 +233,21 @@ module.exports = [
     },
     cards: [
       {
-        id: 'b6q18', kind: 'synonym', answer: 'C',
+        id: 'b6q18', questionVersion: 2, kind: 'synonym', answer: 'C',
         options: [
-          ['bright', 'Shining or vivid in colour.', 'The contrast with heavy boots points to how much the jacket weighs.'],
-          ['pale', 'Soft or weak in colour.', 'Pale is about colour. The speaker is comparing what you need to carry.'],
-          ['thin', 'Made from very little material.'],
-          ['bulky', 'Large and awkward to carry.', 'Bulky gear would be too much for this trip.']
+          ['waterproof', 'Able to keep rain out.', 'The heavy boots give a clue about weight. We hear nothing about rain.'],
+          ['comfortable', 'Pleasant to wear.', 'A heavy jacket can feel comfortable too. The clue here is how much it weighs.'],
+          ['lightweight', 'Weighing very little.'],
+          ['oversized', 'Larger than the usual size.', 'A large jacket can weigh very little. The speaker gives no size.']
         ]
       },
       {
-        id: 'b6q19', kind: 'listenChoice', answer: 'A',
+        id: 'b6q19', questionVersion: 2, kind: 'listenChoice', answer: 'A',
         options: [
-          ['light', 'Thin and easy to carry.'],
+          ['light', 'Easy to carry because it weighs very little.'],
           ['tight', 'Fitting very closely.', 'The word begins with an L sound. The speaker gives no advice on fit.'],
           ['white', 'The colour of fresh snow.', 'The speaker starts the word with an L sound, and compares the jacket with heavy boots.'],
-          ['right', 'Suitable for the purpose.', 'The first sound is L. The speaker tells you which kind to bring.']
+          ['right', 'Suitable for the purpose.', 'Listen for the L sound. It starts the word that tells you how little the jacket weighs.']
         ]
       },
       { id: 'b6q20', kind: 'spell' },

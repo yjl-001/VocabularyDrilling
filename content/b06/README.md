@@ -1,8 +1,12 @@
 # B06 · 全英文样本包
 
-`english-six-draft-v1` 供编辑预审和独立验证。2 个词条、3 个词义、10 个语境、99 处点词、21 张题卡。每义有简单释义、另一种解释、六种题型和两道不同原句的听音拼词。共 12 道四选一，每个错误选项各有对比反馈，另有 9 道拼词。正式发布仍受人工审批、听审与来源核权限制。
+`english-six-draft-v2` 供编辑预审和独立验证。2 个词条、3 个词义、10 个语境、99 处点词、21 张题卡。每义有简单释义、另一种解释、六种题型和两道不同原句的听音拼词。共 12 道四选一，每个错误选项各有对比反馈，另有 9 道拼词。正式发布仍受人工审批、听审与来源核权限制。
 
 [编制入口](index.js)从项目固定资源库读取原句与摘要，[逐句题稿](scenes.js)保存场景、点词、题目和解释。ID 随实体保留，题卡和拼块初版均为 1。改题或改拆分须分别提升对应版本。没有路由、词流、版本激活、媒体分发或学习记录写入。
+
+## 草稿修订
+
+2026-12-23 · EnglishNativer / Codex 辅助修订。与上一稿 `english-six-draft-v1` 对照，b6q12、b6q18、b6q19 的题目版本升至 2，其他题号和拆分版本保留。b6q12 更换有歧义的摄影干扰项，b6q18 和 b6q19 统一考查重量。手机壳、教室和夹克场景补充点词或反馈说明。按 A05，仅改反馈的题通过内容版本追溯。Word Atlas 原句、录音、图片与署名未变。两版均为待人工审校的草稿。
 
 ## 复验
 
@@ -10,10 +14,10 @@
 
 ```sh
 mkdir -p dist
-node content/b06 > dist/english-six-draft-v1.json
-npm run content:draft -- dist/english-six-draft-v1.json
+node content/b06 > dist/english-six-draft-v2.json
+npm run content:draft -- dist/english-six-draft-v2.json
 node --test test/englishPack.test.js
-npm run build:content -- dist/english-six-draft-v1.json
+npm run build:content -- dist/english-six-draft-v2.json
 ```
 
 附加实物核对可使用[本机 Atlas 安装目录](../word-atlas/README.md)和 [B04 固定版 ECDICT 原文件](../../docs/B04/README.md)。`B04_ECDICT` 取原 CSV 的完整路径，省略时不做源文件回放。
@@ -80,13 +84,13 @@ B06_ATLAS_ROOT="$HOME/.englishnativer/word-atlas/a921543afba6b9600030f85617ef0a1
 | b6q9 | b6e5 | 听拼 light | 答前隐藏窗边图与释义，核对词尾 t。 |
 | b6q10 | b6e6 | 近义 A | soft 与 warm 支持 glow，火苗和火花是不同事物。 |
 | b6q11 | b6e6 | 释义拼 light | 单音节用两块，保留 ight 整体。 |
-| b6q12 | b6e7 | 补句 C | 日落后拍照提示光线变弱，避免把 low 理解成速度。 |
+| b6q12 | b6e7 | 补句 C | 日落后拍照提示光线变弱。用 humidity 替代 noise，避开图像噪点和声音的歧义。 |
 | b6q13 | b6e7 | 听选 B | height、sight、night 与目标共用韵尾，反馈只在提交后指出首音。 |
-| b6q14 | b6e8 | 听拼 light | 课堂自然采光与卧室换句，长句留作后续复核。 |
+| b6q14 | b6e8 | 听拼 light | 课堂自然采光用 daylight 解释，包含非直射光。长句留作后续复核。 |
 | b6q15 | b6e9 | 释义 B | 携带野炊锅的难易提示重量，区分颜色和大小。 |
 | b6q16 | b6e9 | 补句 D | 背包重量排除 heavy。可在 b6q18 换语境理解后补应用。 |
 | b6q17 | b6e9 | 听拼 light | 与名词读音相同，证据只属于重量义。 |
-| b6q18 | b6e10 | 近义 C | heavy boots 提供反差。thin 限定夹克轻薄语境，人工复核是否足以排除浅色解读。 |
-| b6q19 | b6e10 | 听选 A | tight、white、right 共享尾音，依赖实际播放。 |
+| b6q18 | b6e10 | 近义 C | 实际题面无额外提示。heavy boots 与 lightweight 形成重量对照，防水、舒适和尺寸均与重量分开。 |
+| b6q19 | b6e10 | 听选 A | tight、white、right 共享尾音，听首音区分。释义和反馈均回到重量。 |
 | b6q20 | b6e10 | 释义拼 light | 只用重量义释义，干扰块各漏一个字母。 |
 | b6q21 | b6e10 | 听拼 light | 与野炊锅换句，重播结果只形成一次提交。 |

@@ -6,6 +6,7 @@ const scenes = require('./scenes')
 const { books } = require('../../docs/B04/freeze.json')
 
 const { entries, media, source } = loadCatalog()
+const CONTENT_VERSION = 'english-six-draft-v2'
 const ECDICT_VERSION = 'bc015ed2e24a7abef49fc6dbbb7fe32c1dadaf8b'
 if (source.revision !== 'a921543afba6b9600030f85617ef0a11c6f4ac55' ||
     books.some(book => book.sourceVersion !== ECDICT_VERSION)) {
@@ -17,7 +18,7 @@ const DIMENSIONS = {
 }
 
 const content = {
-  contentVersion: 'english-six-draft-v1', reviewStatus: 'draft',
+  contentVersion: CONTENT_VERSION, reviewStatus: 'draft',
   books: books.map(book => ({ ...book, reviewStatus: 'draft' })),
   memberships: [
     { bookId: 'cet6', wordId: 'w1', record: 217807, reviewStatus: 'draft' },
@@ -68,9 +69,9 @@ const content = {
     attribution: 'ECDICT, Copyright (c) 2025 Linwei',
     changes: 'Only the membership references for two words in the frozen personal candidate inventory.'
   }, {
-    id: 'project', entryId: 'B06', license: 'Personal prototype only',
+    id: 'project', entryId: 'B06', revision: CONTENT_VERSION, license: 'Personal prototype only',
     attribution: 'EnglishNativer / AI-assisted draft',
-    changes: 'New definitions, scenes, tap glosses, image descriptions, questions, feedback and spelling plans.'
+    changes: 'New definitions, scenes, glosses, image descriptions, exercises, feedback and spelling plans. Revised weight and brightness exercises.'
   }],
   contexts: [], examples: [], cards: [], audio: []
 }
@@ -169,7 +170,7 @@ for (const item of scenes) {
   content.examples.push(makeExample(item, form))
   for (const card of item.cards) {
     content.cards.push({
-      id: card.id, kind: card.kind, dimension: DIMENSIONS[card.kind], questionVersion: 1,
+      id: card.id, kind: card.kind, dimension: DIMENSIONS[card.kind], questionVersion: card.questionVersion ?? 1,
       senseId, contextId, exampleIds: [exampleId], question: makeQuestion(card, explanation, form)
     })
   }

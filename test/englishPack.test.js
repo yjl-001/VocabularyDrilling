@@ -33,6 +33,10 @@ test('B06 preserves all migration answers and keeps the live exercises independe
   }
   assert.notEqual(draft.contentVersion, sample.contentVersion)
   assert.ok(draft.cards.every(card => !sample.cards.some(row => row.id === card.id)))
+  assert.equal(draft.sources.find(row => row.id === 'project').revision, draft.contentVersion)
+  for (const id of ['b6q12', 'b6q18', 'b6q19']) {
+    assert.ok(draft.cards.find(row => row.id === id).questionVersion >= 2)
+  }
   validateRevision(draft, [])
 })
 
@@ -175,3 +179,27 @@ if (process.env.B04_ECDICT) {
       selected.map(row => [row.bookId, row.record, row.text]))
   })
 }
+
+test('the jacket synonym teaches weight even without a scene hint, and listening reinforces the same sense', () => {
+  const choice = createChoice(draft, 'b6q18')
+  assert.equal(choice.prompt.hint, '')
+  const result = choice.submit('C')
+  assert.equal(result.correct, true)
+  assert.equal(result.feedback.selected.label, 'lightweight')
+  const listening = createChoice(draft, 'b6q19').submit('A', { audioPlayed: true })
+  assert.equal(listening.correct, true)
+  for (const { feedback } of [result, listening]) {
+    assert.match(feedback.selected.gloss, /weigh/i)
+    assert.match(feedback.explanation, /weigh/i)
+    assert.doesNotMatch(feedback.explanation, /\b(thin|thick)\b/i)
+  }
+  assert.match(draft.contexts.find(row => row.id === 'b6c10').scene, /weigh/i)
+})
+
+test('the camera cloze avoids ambiguous noise and the classroom feedback includes indirect daylight', () => {
+  const camera = createChoice(draft, 'b6q12')
+  assert.ok(camera.prompt.options.every(row => row.label !== 'noise'))
+  assert.ok(camera.submit('C').correct)
+  const classroom = draft.cards.find(row => row.id === 'b6q14')
+  assert.match(classroom.question.explanation, /daylight/i)
+})

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [sample-2026-10-11-v1](../lib/legacySample.js) | A04 迁移夹具 | 原 24 题的句子、选项、答案序号及词义身份仍可复现，旧中文题只回放原作答。 |
 | [english-choice-v1](englishSample.js) | D01 当前练习 | 24 个英文练习沿用原语境，首组改为英文理解，第二组改为选词补句。见下表。 |
-| [english-six-draft-v1](b06/README.md) | B06 六题型小包 | 另编 21 个题目，逐题检查见[新卡记录](b06/README.md#逐卡预检)。未切换运行内容。 |
+| [english-six-draft-v2](b06/README.md) | B06 六题型小包 | 另编 21 个题目，逐题检查见[新卡记录](b06/README.md#逐卡预检)。未切换运行内容。 |
 
 ## 上次三个优先问题
 
