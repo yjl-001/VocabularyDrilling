@@ -1,0 +1,45 @@
+<view class="books-page">
+  <block wx:if="{{selection}}">
+    <view class="header">
+      <view class="label"><view class="bookmark"></view>当前可学</view>
+      <text class="selection-count">已选 {{selection.bookIds.length}} 本</text>
+    </view>
+    <view class="summary">
+      <text class="total">{{selection.combined.total}}</text><text class="unit">词</text>
+      <text class="mastered">已掌握 {{selection.combined.mastered}} 词</text>
+    </view>
+    <text class="note" wx:if="{{selection.bookIds.length === 2}}">两表共有 {{selection.combined.overlap}} 个重叠词，合并后只计一次。</text>
+    <text class="note" wx:else>仅统计所选词表，查词不会增加词表总数。</text>
+    <view class="instructions {{message ? 'warning' : ''}}">{{message || '点选词表后自动保存，切换不影响学习记录。'}}</view>
+    <view wx:for="{{selection.books}}" wx:key="id" class="book {{item.selected ? 'selected' : ''}}">
+      <button class="choose {{item.id}}" data-id="{{item.id}}" bindtap="toggleBook" hover-class="pressed">
+        <view class="title">
+          <text class="name">{{item.name}}</text>
+          <text class="code">{{item.id === 'cet6' ? 'CET6' : 'IELTS'}}</text>
+          <text class="state">{{item.selected ? '已选' : '未选'}}</text>
+          <view class="check">{{item.selected ? '✓' : ''}}</view>
+        </view>
+        <view class="stats">
+          <view class="metric">候选<text class="value">{{item.candidates}}</text></view>
+          <view class="metric">纳入计划<text class="value">{{item.included}}</text></view>
+          <view class="metric">当前可学<text class="value">{{item.total}}</text></view>
+          <view class="metric">已掌握<text class="value">{{item.mastered}}</text></view>
+        </view>
+      </button>
+      <button wx:if="{{item.reasons.length}}" class="details" data-id="{{item.id}}" bindtap="toggleReasons" hover-class="pressed">
+        <text>排除 {{item.excluded}} · 暂缓 {{item.pending}}</text>
+        <text class="action">{{expanded === item.id ? '收起原因  −' : '查看原因  ＋'}}</text>
+      </button>
+      <view class="reasons" wx:if="{{expanded === item.id}}">
+        <view wx:for="{{item.reasons}}" wx:for-item="reason" wx:key="key" class="reason">
+          <text>{{reason.label}}</text><text>{{reason.count}}</text>
+        </view>
+      </view>
+    </view>
+    <text class="foot">纳入计划的词在内容包收录后才可学。一个词的主要词义全部达标，才计为已掌握。</text>
+  </block>
+  <view wx:elif="{{message}}" class="error">
+    <text>{{message}}</text>
+    <button class="retry" bindtap="onShow">重试</button>
+  </view>
+</view>
