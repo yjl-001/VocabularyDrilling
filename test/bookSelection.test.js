@@ -100,6 +100,21 @@ test('a word needs all primary senses and only current evidence from the origina
   assert.deepEqual(reopened().books.map(book => book.mastered), [0, 1])
 })
 
+test('clock rollback hides future attempts and policy changes without editing history', () => {
+  const { input, load, storage, entries } = session()
+  const previous = input.content
+  const content = { ...previous, contentVersion: 'test-only/required', spellingPolicies: [] }
+  createLearningRecords(storage, () => 9).expose('later', content, 'r01')
+  const before = structuredClone(entries)
+  const count = at => createBookSelection({
+    ...load(), content, previousPackages: [previous], now: () => at
+  }).initial.combined.mastered
+  // The second choice for each exempt sense is exposed at 3/7 and submitted
+  // at 4/8. At 9 a newer card reintroduces spelling for the first word.
+  assert.deepEqual([3, 4, 7, 8, 9, 4].map(count), [0, 1, 1, 2, 1, 1])
+  assert.deepEqual(entries, before)
+})
+
 test('reject mismatched inventory and invalid selections without overwriting stored values', () => {
   const { entries, start, input, storage } = session()
   const selection = start()

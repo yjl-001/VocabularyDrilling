@@ -23,6 +23,7 @@ F05 负责注册路由、入口和刷新词流。当前页面与依赖保持独�
 | `records` | A02 记录实例，读取历史和 C07 发卡间隔 |
 | `content` | 当前有效内容包，含词条、主要义、实际成员、语境和免拼决定 |
 | `inventory` | 与内容包来源版本对应的 B04 汇总，包含 `books` 和 `perBook` |
+| `now` | 可选时钟函数，默认使用 `Date.now`。与进度页按同一时间统计，设备时钟回拨后暂时排除未来曝光和作答，保留未标日期的旧记录。不会修改历史 |
 | `previousPackages` | 以前各发卡版本的语境与免拼快照，按内容版本去重，不含当前版本 |
 
 单独的本机键 `english_nativer_preferences:books` 保存 `{ storageVersion: 1, data: { bookIds } }`。读取 [readBookIds(storage)](../../lib/bookSelection.js) 的结果可直接作为 A03、C07 和进度页的 `bookIds`。缺省为 `['cet6', 'ielts']`。记录无法读取时显示重试，写入失败时保留原选择，可再次点选。切换不重写作答、排程、查询或续刷位置，不上传数据。
