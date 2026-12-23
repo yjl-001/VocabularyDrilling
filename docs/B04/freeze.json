@@ -1,0 +1,188 @@
+{
+  "scope": "personal-unofficial-draft",
+  "rights": "pending",
+  "review": "unreviewed",
+  "books": [
+    {
+      "id": "cet6",
+      "sourceId": "skywind3000/ECDICT/ecdict.csv",
+      "sourceVersion": "bc015ed2e24a7abef49fc6dbbb7fe32c1dadaf8b",
+      "sha256": "1a6947e04785db63613a92e14903cdae7954f7e84860b10e68e5c7cbb3f9c3cf"
+    },
+    {
+      "id": "ielts",
+      "sourceId": "skywind3000/ECDICT/ecdict.csv",
+      "sourceVersion": "bc015ed2e24a7abef49fc6dbbb7fe32c1dadaf8b",
+      "sha256": "1a6947e04785db63613a92e14903cdae7954f7e84860b10e68e5c7cbb3f9c3cf"
+    }
+  ],
+  "atlas": {
+    "source": "https://github.com/designfuchen/word-atlas",
+    "revision": "a921543afba6b9600030f85617ef0a11c6f4ac55",
+    "attribution": "Word Atlas contributors — CC BY 4.0",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "sourcePath": "data/word-atlas.json",
+    "upstreamSha256": "c892cccac179b3812693282b84f9f0c4653b224f302a111cd2f980e091c91ca5",
+    "contentLicenseSha256": "88046514d7ccea55d7cd7c02ca493fcc5f6bf0a071068f985f24ea67698e51bc",
+    "entriesSha256": "f9a76adc59d4989515065f2ff58b1ebce370de33942acb12ab3596e9682c12b2",
+    "mediaListSha256": "e6fa6f391dd9d14998a1880c4a1f1a92cd5c21e7fd22784d2e2163b7ca278900",
+    "counts": {
+      "words": 7298,
+      "senses": 13733,
+      "examples": 14596,
+      "media": 37501,
+      "mediaBytes": 650545720
+    }
+  },
+  "legacy": "sample-2026-10-11-v1",
+  "identitiesSha256": "a124206b97bee28a2995d5271cc403869bdd00eaf3aeb6739191cccea13ab110",
+  "perBook": [
+    {
+      "id": "cet6",
+      "candidates": 5407,
+      "atlasMatches": 4158,
+      "status": {
+        "included": 4139,
+        "pending": 1237,
+        "excluded": 31
+      },
+      "reasons": {
+        "atlas": 4111,
+        "missing-sense": 1193,
+        "spelling": 21,
+        "duplicate": 21,
+        "form-review": 30,
+        "specialist-review": 9,
+        "inflection": 5,
+        "proper-name": 10,
+        "case-or-acronym-review": 5,
+        "legacy": 2
+      },
+      "workload": {
+        "words": 4139,
+        "primary": 4143,
+        "extension": 1290,
+        "deferred": 2796,
+        "examples": 19152,
+        "wordAudioMin": 4139,
+        "wordAudioPerSense": 5433,
+        "sentenceAudio": 19152,
+        "optionalImagesPerSense": 5433,
+        "sourceExamples": 8274,
+        "sourceSentenceAudio": 4354,
+        "sourceUsAudio": 4137,
+        "sourceImages": 4137,
+        "newExamplesMin": 10878,
+        "newSentenceAudioMin": 14798
+      }
+    },
+    {
+      "id": "ielts",
+      "candidates": 5040,
+      "atlasMatches": 3618,
+      "status": {
+        "pending": 1130,
+        "included": 3673,
+        "excluded": 237
+      },
+      "reasons": {
+        "missing-sense": 1044,
+        "atlas": 3542,
+        "source-plural": 97,
+        "duplicate": 212,
+        "proper-name": 25,
+        "case-or-acronym-review": 11,
+        "inflection": 8,
+        "form-review": 70,
+        "spelling": 24,
+        "specialist-review": 5,
+        "legacy": 2
+      },
+      "workload": {
+        "words": 3673,
+        "primary": 3676,
+        "extension": 1167,
+        "deferred": 2594,
+        "examples": 17038,
+        "wordAudioMin": 3673,
+        "wordAudioPerSense": 4843,
+        "sentenceAudio": 17038,
+        "optionalImagesPerSense": 4843,
+        "sourceExamples": 7342,
+        "sourceSentenceAudio": 4107,
+        "sourceUsAudio": 3671,
+        "sourceImages": 3671,
+        "newExamplesMin": 9696,
+        "newSentenceAudioMin": 12931
+      }
+    }
+  ],
+  "candidateHeads": 7405,
+  "candidateOverlapHeads": 3042,
+  "unmatchedHeads": 2146,
+  "pendingHeads": 1847,
+  "overlap": {
+    "words": 2569,
+    "primary": 2572,
+    "extension": 852,
+    "deferred": 1913,
+    "examples": 11992,
+    "wordAudioMin": 2569,
+    "wordAudioPerSense": 3424,
+    "sentenceAudio": 11992,
+    "optionalImagesPerSense": 3424,
+    "sourceExamples": 5134,
+    "sourceSentenceAudio": 2677,
+    "sourceUsAudio": 2567,
+    "sourceImages": 2567,
+    "newExamplesMin": 6858,
+    "newSentenceAudioMin": 9315
+  },
+  "union": {
+    "words": 5243,
+    "primary": 5247,
+    "extension": 1605,
+    "deferred": 3477,
+    "examples": 24198,
+    "wordAudioMin": 5243,
+    "wordAudioPerSense": 6852,
+    "sentenceAudio": 24198,
+    "optionalImagesPerSense": 6852,
+    "sourceExamples": 10482,
+    "sourceSentenceAudio": 5784,
+    "sourceUsAudio": 5241,
+    "sourceImages": 5241,
+    "newExamplesMin": 13716,
+    "newSentenceAudioMin": 18414
+  },
+  "lists": {
+    "candidates.jsonl": {
+      "rows": 10447,
+      "sha256": "afea6c4fbd2b92dca8959db6271b581d37c5994ed6f192a0cddeb2874593ed84"
+    },
+    "candidateOverlap.jsonl": {
+      "rows": 3042,
+      "sha256": "5ac6e739b58830d112f06b9deba96bedf646f38c67d1513d6e25e9e78cd22456"
+    },
+    "included.jsonl": {
+      "rows": 7812,
+      "sha256": "a95ef3607d57b38266a7fe3f3964a434b87f12f30dd4192fa96f63ad5accd5bb"
+    },
+    "exclusions.jsonl": {
+      "rows": 2635,
+      "sha256": "de48db8b61e4fe983825838c2a1749c1edaa3bd964a3d7221d977c76fafa39d4"
+    },
+    "gaps.jsonl": {
+      "rows": 2671,
+      "sha256": "3d855ddf526c0185f17ac6c62ff0923a5bd33f9d398679e40a9b379b08e50062"
+    },
+    "overlap.jsonl": {
+      "rows": 2569,
+      "sha256": "0275fe2bd0641056a65b96ebcb28add20bdb7f157f42e1dbbb41fab1fc8aefe3"
+    },
+    "union.jsonl": {
+      "rows": 5243,
+      "sha256": "c0e3372b019f280ffff475f6235e6f21446f6f5b944877b83cb86c4debe9b357"
+    }
+  }
+}
