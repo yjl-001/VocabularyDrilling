@@ -12,7 +12,9 @@
     "test:e2e": "npm run build && node --test test/e2e/*.test.mjs",
     "check": "npm run lint && npm run build && npm test && npm run test:integration",
     "graph": "node tools/task-graph/serve.js",
-    "graph:refresh": "node tools/task-graph/serve.js --snapshot"
+    "graph:refresh": "node tools/task-graph/serve.js --snapshot",
+    "content:draft": "node scripts/validate-content.js draft",
+    "build:content": "node scripts/validate-content.js release"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
