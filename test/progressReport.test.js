@@ -226,3 +226,72 @@ test('a tied correct listening submission before a loss counts as a first master
   assert.deepEqual(report.groups.mastered, [])
   assert.equal(report.days[6].mastered, 0)
 })
+
+test('the D01 sample accepts the frozen book selection without adding B04 candidate memberships', () => {
+  const { sample } = require('../content/englishSample')
+  const inventory = require('../docs/B04/freeze.json')
+  const { records } = session()
+  records.expose('sample', sample, 'r01')
+  const before = structuredClone(sample)
+  for (const bookIds of [['cet6', 'ielts'], ['cet6'], ['ielts']]) {
+    const page = createProgressPage(() => ({ content: sample, records, inventory, bookIds }))
+    page.setData = changes => Object.assign(page.data, changes)
+    page.onShow()
+    assert.equal(page.data.error, false)
+    assert.deepEqual(page.data.summary.books.map(book => [book.id, book.total, book.mastered]), [
+      ['cet6', 0, 0], ['ielts', 0, 0]
+    ])
+    assert.deepEqual(page.data.summary.books.filter(book => book.selected).map(book => book.id), bookIds)
+    assert.deepEqual(page.report.groups.total, [])
+    assert.deepEqual(page.report.groups.seen, [])
+    assert.ok(page.report.days.every(row => !row.mastered && !row.historical))
+  }
+  assert.deepEqual(sample, before)
+})
+
+test('a single active book keeps only its members when either or both books are selected', () => {
+  const inventory = require('../docs/B04/freeze.json')
+  const s = session()
+  s.master('journey', day(-2))
+  for (const book of inventory.books) {
+    const content = {
+      ...s.content, books: [book], memberships: [{ bookId: book.id, wordId: 'journey' }]
+    }
+    for (const bookIds of [['cet6', 'ielts'], ['cet6'], ['ielts']]) {
+      const report = buildProgressReport({ ...s, content, inventory, bookIds })
+      const expected = bookIds.includes(book.id) ? ['journey'] : []
+      for (const key of ['total', 'mastered', 'historical', 'added']) assert.deepEqual(report.groups[key], expected)
+      assert.equal(report.books.length, 2)
+      for (const row of report.books) {
+        assert.equal(row.total, Number(row.id === book.id))
+        assert.equal(row.mastered, row.total)
+      }
+    }
+  }
+})
+
+test('supplementing book metadata rejects selection, source and membership errors', () => {
+  const inventory = require('../docs/B04/freeze.json')
+  const { content, records } = session()
+  const [book] = inventory.books
+  const member = { bookId: book.id, wordId: 'journey' }
+  const active = { ...content, books: [book], memberships: [member] }
+  const read = (changes = {}, options = {}) =>
+    buildProgressReport({ records, inventory, content: { ...active, ...changes }, ...options })
+  for (const bookIds of [[], ['other'], ['cet6', 'cet6']]) {
+    assert.throws(() => read({}, { bookIds }))
+  }
+  for (const patch of [{ id: 'other' }, { sourceId: 'other' }, { sourceVersion: 'old' }, { sha256: 'wrong' }]) {
+    assert.throws(() => read({ books: [{ ...book, ...patch }] }))
+  }
+  for (const books of [[book], [book, book], [book, { ...book, id: 'other' }]]) {
+    assert.throws(() => read({}, { inventory: { books } }))
+  }
+  assert.throws(() => read({ books: [book, book] }))
+  for (const memberships of [
+    [{ ...member, bookId: 'ielts' }], [{ ...member, wordId: 'missing' }], [member, member],
+    [{ bookId: book.id, text: 'journey' }]
+  ]) assert.throws(() => read({ memberships }))
+  assert.throws(() => read({ senses: content.senses.filter(row => row.wordId !== 'journey') }))
+  assert.throws(() => read({}, { inventory: { books: [book, { ...inventory.books[1], sourceId: ' ' }] } }))
+})
