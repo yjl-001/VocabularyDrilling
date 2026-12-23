@@ -1,0 +1,12 @@
+.study { min-height: 100vh; display: flex; flex-direction: column; background: #f3f0e8; color: #213b34; font-family: Georgia, serif; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 29rpx 44rpx; border-bottom: 1px solid #d5ddcf; font-size: 39rpx; font-weight: 700; }
+.number, .hint { font: 25rpx sans-serif; color: #53695e; }
+.card { flex: 1; padding: 68rpx 44rpx; }
+.label { display: block; color: #a7482a; font: bold 22rpx sans-serif; letter-spacing: 3rpx; }
+.line { display: block; font-size: 56rpx; line-height: 1.35; margin: 25rpx 0; }
+.journey { border-bottom: 1px dashed #285e46; }
+.word { font-weight: 700; color: #a7482a; }
+.quiz { padding: 36rpx 44rpx calc(46rpx + env(safe-area-inset-bottom)); }
+.question { display: block; margin-bottom: 32rpx; font-size: 37rpx; font-weight: 700; }
+.answer { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 14rpx 0; background: #fcfaf3; color: #285e46; font-size: 32rpx; line-height: 90rpx; padding: 0 30rpx; }
+.chosen { background: #e0eade; }
