@@ -181,22 +181,87 @@ test('no spelling-only inference, alternative meaning, unreviewed text or withdr
   assert.equal(open().getInstance('a').queries[0].pending, true)
 })
 
+// Replace one exercise with a different target in the original lookup
+// sentence. Other exercises can still use their original example.
+function clonedSource(index, withAlternative = false) {
+  const deck = pack({ version: 'edited' })
+  deck.examples[0].lookups[1].gloss = 'A boat for the open sea.'
+  const card = deck.cards.find(c => c.id === 'ship-b05-q' + index)
+  const original = deck.examples.find(e => e.id === card.exampleIds[0])
+  if (withAlternative) deck.cards.push({ ...card, id: card.id + '-alt' })
+  const clone = {
+    ...original, id: 'clone', text: 'Pick ship color!', target: { formId: 'f03', start: 5, end: 9 },
+    lookups: [{ start: 0, end: 4, gloss: 'Select.' }, { start: 10, end: 15, gloss: 'A shade like blue.' }]
+  }
+  deck.examples.push(clone)
+  for (const audio of deck.audio.filter(a => a.exampleId === original.id)) {
+    const id = audio.id + '-clone'
+    clone[audio.kind + 'AudioId'] = id
+    deck.audio.push({ ...audio, id, exampleId: clone.id, sentence: clone.text, path: id + '.mp3' })
+  }
+  card.exampleIds = [clone.id]
+  card.questionVersion++
+  assert.deepEqual(validateContentPackage(deck).errors, [])
+  return deck
+}
+
+for (const [index, missing] of [[0, 'intro context'], [2, 'usage'], [5, 'second listening example']]) {
+  test('a source clone that removes ' + missing + ' leaves a pending text recap until repaired', () => {
+    const { install, tap, clock, target, open } = setup()
+    install(pack())
+    tap('a')
+    const before = open().history()
+    const edited = install(clonedSource(index))
+    assert.equal(target(), undefined)
+    assert.deepEqual(clock().snapshot().recaps, [SHIP])
+    assert.throws(() => clock().expose('intro', 'ship-b05-q1'), /not eligible/)
+    assert.deepEqual(open().history(), before)
+    assert.equal(open().getInstance('a').queries[0].pending, true)
+
+    const repaired = structuredClone(edited)
+    repaired.contentVersion = 'repaired'
+    const replacement = pack().cards.find(c => c.id === 'ship-b05-q' + index)
+    repaired.cards.push({ ...replacement, id: replacement.id + '-new' })
+    assert.deepEqual(validateContentPackage(repaired).errors, [])
+    install(repaired)
+    assert.deepEqual(clock().snapshot().recaps, [])
+    assert.equal(target().lookupPriority, 1)
+    assert.ok(target().cards.some(c => c.cardId === 'ship-b05-q1'))
+  })
+}
+
+test('four remaining contexts do not certify exhaustion if the release still declares a fifth', () => {
+  const { install, tap, clock, target } = setup()
+  const deck = clonedSource(0)
+  const example = deck.examples.find(item => item.id === 'ship-b05-e2')
+  const extra = {
+    ...example, id: 'extra', contextId: 'extra-scene', text: 'Paint a ship.',
+    target: { formId: 'f03', start: 8, end: 12 },
+    lookups: [{ start: 0, end: 5, gloss: 'Make a picture.' }, { start: 6, end: 7, gloss: 'One.' }]
+  }
+  deck.examples.push(extra)
+  deck.contexts.push({ id: extra.contextId, senseId: 's03', scene: 'Drawing class' })
+  for (const clip of deck.audio.filter(a => a.exampleId === example.id)) {
+    const id = clip.id + '-extra'
+    extra[clip.kind + 'AudioId'] = id
+    deck.audio.push({ ...clip, id, exampleId: extra.id, sentence: extra.text, path: id + '.mp3' })
+  }
+  deck.cards.push({
+    ...deck.cards.find(c => c.id === 'ship-b05-q2'), id: 'extra-card',
+    contextId: extra.contextId, exampleIds: [extra.id]
+  })
+  assert.deepEqual(validateContentPackage(install(deck)).errors, [])
+  tap('a')
+  assert.equal(target(), undefined)
+  assert.deepEqual(clock().snapshot().recaps, [{ ...SHIP, gloss: deck.examples[0].lookups[1].gloss }])
+})
+
 test('a mapped request survives a gloss edit and a temporarily unavailable clock without recycling its sentence', () => {
-  const { install, tap, clock, target, open, submit, gap } = setup()
+  const { install, tap, clock, target, open, submit, gap, advance } = setup()
   install(pack())
   tap('a')
-  const revised = pack({ version: 'edited' })
-  revised.examples[0].lookups[1].gloss = 'A boat for the open sea.'
-  const clone = revised.examples.find(example => example.id === 'ship-b05-e0')
-  Object.assign(clone, {
-    text: 'Pick ship color!', target: { formId: 'f03', start: 5, end: 9 },
-    lookups: [{ start: 0, end: 4, gloss: 'Select.' }, { start: 10, end: 15, gloss: 'A shade like blue.' }]
-  })
-  for (const audio of revised.audio.filter(a => a.exampleId === clone.id)) audio.sentence = clone.text
-  revised.cards.find(c => c.id === 'ship-b05-q0').questionVersion++
-  assert.deepEqual(validateContentPackage(revised).errors, [])
-  install(revised)
-  assert.deepEqual(target().cards.map(c => c.cardId), ['ship-b05-q1'])
+  const revised = install(clonedSource(0, true))
+  assert.deepEqual(target().cards.map(c => c.cardId), ['ship-b05-q1', 'ship-b05-q0-alt'])
   assert.throws(() => clock().expose('same', 'ship-b05-q0'), /not eligible/)
   const unavailable = clock({ available: () => false }).snapshot()
   assert.deepEqual(unavailable.recaps, [])
@@ -226,6 +291,28 @@ test('a mapped request survives a gloss edit and a temporarily unavailable clock
   assert.equal(again.lookupPriority, 1)
   assert.deepEqual(again.revisit.sources.map(row => row.instanceId), ['new'])
   assert.ok(!again.cards.some(c => c.cardId === 'ship-b05-q0'))
+
+  // The other example in the blocked card's context is still reachable.
+  // Only the fresh answer, never the cloned sentence, can prove meaning.
+  for (const suffix of ['0-alt', '2', '6', '5']) {
+    const plan = target()
+    const card = revised.cards.find(c => c.id === 'ship-b05-q' + suffix)
+    const id = 'verify-' + suffix
+    clock().expose(id, card.id, card.candidates || [])
+    if (card.candidates) {
+      open().audio(id, { playbackId: 'play', kind: 'sentence', exampleId: card.exampleIds[0], played: true })
+      const blockIds = ['sh', 'ip'].map(text => card.candidates.find(b => b.text === text).id)
+      open().submit(id, { blockIds, correct: true })
+    } else submit(id)
+    clock().completeRevisit(plan, id)
+    gap()
+    advance(DAY)
+  }
+  assert.deepEqual(target().missing, [])
+  assert.equal(target().lookupPriority, 0)
+  const { mastery } = clock().snapshot()
+  assert.deepEqual(mastery.masteredSenseIds, ['s03'])
+  assert.equal(mastery.senses.find(s => s.senseId === 's03').meaning.instanceId, 'verify-0-alt')
 })
 
 test('newly bound taps use the exposure counter even after interrupted writes and a clock rollback', () => {
