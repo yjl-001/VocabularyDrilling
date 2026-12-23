@@ -1,154 +1,99 @@
-const { CONTENT_VERSION, buildCards } = require('../../lib/feed')
+const { createFeed } = require('./session')
 
-const STORAGE_KEY = 'brush_words_progress_v1'
-const EVENTS_KEY = 'brush_words_events_v1'
-const sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-
-function loadProgress() {
-  try {
-    const value = wx.getStorageSync(STORAGE_KEY)
-    return value && value.version === CONTENT_VERSION ? value : null
-  } catch (error) {
-    return null
-  }
-}
-
-function saveProgress(progress) {
-  try { wx.setStorageSync(STORAGE_KEY, progress) } catch (error) { /* Storage can be unavailable. */ }
-}
-
-function recordEvent(type, details) {
-  try {
-    const old = wx.getStorageSync(EVENTS_KEY)
-    const events = Array.isArray(old) ? old : []
-    events.push({ type, sessionId, time: Date.now(), contentVersion: CONTENT_VERSION, ...details })
-    wx.setStorageSync(EVENTS_KEY, events.slice(-500))
-  } catch (error) { /* Analytics must not block learning. */ }
+function position(current) {
+  return { current, currentDisplay: String(current + 1).padStart(2, '0'), tip: null }
 }
 
 Page({
   data: {
     cards: [],
     current: 0,
-    currentDisplay: '01',
-    totalDisplay: '24',
-    tip: null
+    currentDisplay: '',
+    tip: null,
+    error: ''
   },
 
   onLoad() {
-    const saved = loadProgress() || { answers: {}, viewed: {}, skipped: {}, current: 0 }
-    this.progress = saved
-    const cards = buildCards(saved.answers || {})
-    const current = Math.max(0, Math.min(saved.current || 0, cards.length - 1))
-    this.setData({
-      cards,
-      current,
-      currentDisplay: String(current + 1).padStart(2, '0'),
-      totalDisplay: String(cards.length).padStart(2, '0')
-    })
-    recordEvent('session_start', { cardId: cards[current].id })
-    this.viewCard(current)
+    this.feed = createFeed(wx)
+    this.run(() => {
+      const { current, cards } = this.feed.open()
+      this.setData({ cards, ...position(current) })
+    }, 'Could not open your progress. Check your device storage and try again.')
   },
 
-  onHide() { this.persist() },
-  onUnload() {
-    this.persist()
-    recordEvent('session_end', { cardId: this.data.cards[this.data.current].id })
+  // Keep a failed operation and its original arguments. Never replace an
+  // unreadable history with empty progress, or accept a second tap on failure.
+  run(action, message = 'Could not save your progress. Check your device storage and try again.') {
+    if (this.pending) return
+    try {
+      action()
+      if (this.data.error) this.setData({ error: '' })
+    } catch (error) {
+      this.pending = { action, message }
+      this.setData({ error: message, tip: null })
+    }
   },
 
-  persist() {
-    if (!this.progress) return
-    this.progress.version = CONTENT_VERSION
-    this.progress.current = this.data.current
-    saveProgress(this.progress)
-  },
-
-  viewCard(index) {
-    const card = this.data.cards[index]
-    this.progress.viewed = this.progress.viewed || {}
-    if (this.progress.viewed[card.id]) return
-    this.progress.viewed[card.id] = true
-    recordEvent('card_view', { cardId: card.id, senseId: card.senseId, encounter: card.round })
-    this.persist()
+  retry() {
+    if (!this.pending) return
+    const { action, message } = this.pending
+    this.pending = null
+    this.run(action, message)
   },
 
   onSwiperChange(event) {
     const next = event.detail.current
     const previous = this.data.current
-    if (next === previous) return
-    const oldCard = this.data.cards[previous]
-    this.progress.skipped = this.progress.skipped || {}
-    if (next > previous && !oldCard.answered && !this.progress.skipped[oldCard.id]) {
-      this.progress.skipped[oldCard.id] = true
-      recordEvent('card_skip', { cardId: oldCard.id, senseId: oldCard.senseId })
-    }
-    recordEvent('card_leave', { cardId: oldCard.id, direction: next > previous ? 'up' : 'down' })
-    this.setData({
-      current: next,
-      currentDisplay: String(next + 1).padStart(2, '0'),
-      tip: null
-    })
-    this.viewCard(next)
-    this.persist()
+    if (!Number.isInteger(next) || !this.data.cards[next] || next === previous || this.data.tip) return
+    this.run(() => this.setData({ ...this.feed.move(previous, next), ...position(next) }))
   },
 
   onAnswer(event) {
-    const cardId = event.currentTarget.dataset.card
-    const selected = Number(event.currentTarget.dataset.option)
-    const index = this.data.cards.findIndex((card) => card.id === cardId)
-    if (index < 0 || this.data.cards[index].answered || !Number.isInteger(selected)) return
-    const card = this.data.cards[index]
-    card.selected = selected
-    card.answered = true
-    card.correct = selected === card.answerIndex
-    card.options = card.options.map((option) => ({
-      ...option,
-      state: option.index === card.answerIndex ? 'correct' : option.index === selected ? 'wrong' : 'dim'
-    }))
-    this.progress.answers = this.progress.answers || {}
-    this.progress.answers[cardId] = selected
-    this.setData({ [`cards[${index}]`]: card, tip: null })
-    this.persist()
-    recordEvent('answer_submit', {
-      cardId,
-      senseId: card.senseId,
-      encounter: card.round,
-      selected,
-      correct: card.correct,
-      questionKind: card.questionKind
+    const { current, cards, tip } = this.data
+    const view = cards[current]
+    const { card, option } = event.currentTarget.dataset
+    if (tip || view?.id !== card || view.answered || view.skipped) return
+    this.run(() => {
+      const result = this.feed.answer(current, option)
+      if (result) this.setData({ [`cards[${current}]`]: result })
     })
-    recordEvent('feedback_view', { cardId })
   },
 
-  onOptionRowTap(event) {
-    const cardId = event.currentTarget.dataset.card
-    const card = this.data.cards.find((item) => item.id === cardId)
-    if (card && card.questionKind === '中文释义') this.onAnswer(event)
+  showAnswer(event) {
+    const { current, cards } = this.data
+    const view = cards[current]
+    if (!view?.skipped || view.revealed || view.id !== event.currentTarget.dataset.card) return
+    this.run(() => this.setData({ [`cards[${current}]`]: this.feed.reveal(current) }))
   },
 
-  onTokenTap(event) {
-    const { word, gloss, card } = event.currentTarget.dataset
-    if (!word || !gloss) return
-    this.setData({ tip: { word, gloss } })
-    recordEvent('gloss_tap', { cardId: card, word, location: 'sentence' })
-  },
-
-  onOptionGloss(event) {
-    const { word, gloss, card } = event.currentTarget.dataset
-    if (!word || !gloss) return
-    this.setData({ tip: { word, gloss } })
-    recordEvent('gloss_tap', { cardId: card, word, location: 'option' })
+  onLookup(event) {
+    const { current, cards, tip } = this.data
+    const { card, token, option } = event.currentTarget.dataset
+    const view = cards[current]
+    if (tip || view?.id !== card) return
+    this.run(() => {
+      const entry = this.feed.lookup(current, view, { token, option })
+      if (entry) this.setData({ tip: entry })
+    })
   },
 
   closeTip() { this.setData({ tip: null }) },
   noOp() {},
-
   openSources() { wx.navigateTo({ url: '/pages/sources/sources' }) },
 
+  skipLast(event) {
+    const { current, cards, tip } = this.data
+    const view = cards[current]
+    if (tip || current !== cards.length - 1 || view?.id !== event.currentTarget.dataset.card ||
+        view.answered || view.skipped) return
+    this.run(() => this.setData({ [`cards[${current}]`]: this.feed.skipLast() }))
+  },
+
   restartSample() {
-    this.progress = { answers: {}, viewed: {}, skipped: {}, current: 0 }
-    this.setData({ cards: buildCards(), current: 0, currentDisplay: '01', tip: null })
-    this.viewCard(0)
-    this.persist()
+    const { current, cards } = this.data
+    const last = cards[current]
+    if (this.data.tip || current !== cards.length - 1 || !(last?.answered || last?.skipped)) return
+    const round = this.feed.getRound()
+    this.run(() => this.setData({ ...this.feed.restart(round), ...position(0) }))
   }
 })
