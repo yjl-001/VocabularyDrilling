@@ -182,15 +182,19 @@ test('no spelling-only inference, alternative meaning, unreviewed text or withdr
 })
 
 test('a mapped request survives a gloss edit and a temporarily unavailable clock without recycling its sentence', () => {
-  const { install, tap, clock, target, open } = setup()
+  const { install, tap, clock, target, open, submit, gap } = setup()
   install(pack())
   tap('a')
   const revised = pack({ version: 'edited' })
   revised.examples[0].lookups[1].gloss = 'A boat for the open sea.'
   const clone = revised.examples.find(example => example.id === 'ship-b05-e0')
-  Object.assign(clone, { text: 'Pick ship color!', target: { formId: 'f03', start: 5, end: 9 } })
+  Object.assign(clone, {
+    text: 'Pick ship color!', target: { formId: 'f03', start: 5, end: 9 },
+    lookups: [{ start: 0, end: 4, gloss: 'Select.' }, { start: 10, end: 15, gloss: 'A shade like blue.' }]
+  })
   for (const audio of revised.audio.filter(a => a.exampleId === clone.id)) audio.sentence = clone.text
   revised.cards.find(c => c.id === 'ship-b05-q0').questionVersion++
+  assert.deepEqual(validateContentPackage(revised).errors, [])
   install(revised)
   assert.deepEqual(target().cards.map(c => c.cardId), ['ship-b05-q1'])
   assert.throws(() => clock().expose('same', 'ship-b05-q0'), /not eligible/)
@@ -198,6 +202,30 @@ test('a mapped request survives a gloss edit and a temporarily unavailable clock
   assert.deepEqual(unavailable.recaps, [])
   assert.ok(unavailable.plans.every(p => !p.cards.length))
   assert.equal(open().getInstance('a').queries[0].pending, true)
+
+  const plan = target()
+  clock().expose('first', 'ship-b05-q1')
+  submit('first')
+  clock().completeRevisit(plan, 'first')
+  gap()
+  for (const options of [OPTIONS, { bookIds: ['ielts'] }]) {
+    const next = target(options)
+    assert.equal(next.lookupPriority, 0)
+    assert.equal(next.revisit, undefined)
+    assert.ok(next.cards.some(c => c.cardId === 'ship-b05-q2'))
+    assert.ok(!next.cards.some(c => c.cardId === 'ship-b05-q0'))
+    assert.throws(() => clock(options).expose('clone', 'ship-b05-q0'), /not eligible/)
+  }
+  assert.deepEqual(clock().snapshot().recaps, [])
+  assert.equal(open().getInstance('clone'), null)
+  assert.equal(clock().snapshot().mastery.senses.find(s => s.senseId === 's03').meaning, null)
+
+  // Another tap boosts only the new source, but cannot revive the old copy.
+  tap('new', true)
+  const again = target()
+  assert.equal(again.lookupPriority, 1)
+  assert.deepEqual(again.revisit.sources.map(row => row.instanceId), ['new'])
+  assert.ok(!again.cards.some(c => c.cardId === 'ship-b05-q0'))
 })
 
 test('newly bound taps use the exposure counter even after interrupted writes and a clock rollback', () => {
@@ -345,4 +373,56 @@ test('a conflicting binding cannot move a stored pending request into a differen
   assert.equal(snapshot.plans.length, 1)
   assert.equal(snapshot.plans[0].lookupPriority, 0)
   assert.ok(open().getInstance('a').queries[0].pending)
+})
+
+test('a reserved lookup order cannot import the newer binding after rollback without a submission', () => {
+  const { install, tap, clock, target, open, upgrades } = setup()
+  const initial = install(pack({ bound: false }))
+  assert.deepEqual(validateContentPackage(initial).errors, [])
+  tap('a')
+  const latest = install(pack({ version: 'expanded' }))
+  assert.deepEqual(validateContentPackage(latest).errors, [])
+  clock().expose('practice', target().cards[0].cardId)
+  open().skip('practice')
+  assert.ok(open().getInstance('a').queryOrders['0'])
+  upgrades.rollback('initial')
+  assert.equal(target(), undefined)
+  assert.deepEqual(clock().snapshot().recaps, [SHIP])
+  assert.equal(open().getInstance('a').queries[0].pending, true)
+  upgrades.rollback('expanded')
+  assert.equal(target().lookupPriority, 1)
+})
+
+test('conflicting approved upgrades are detected before exposure, independently of the order counter', () => {
+  const { clock, open, install, tap } = setup()
+  install(pack({ target: false }))
+  tap('a')
+  const middle = install(pack({ version: 'middle' }))
+  assert.deepEqual(validateContentPackage(middle).errors, [])
+
+  // Another approved sense shares the same word, forms and spelling plans.
+  const latest = pack({ version: 'latest' })
+  const tables = ['contexts', 'examples', 'images', 'audio', 'cards']
+  const extra = JSON.parse(JSON.stringify(latest, (_, value) => {
+    if (value === 's03') return 's04'
+    return typeof value === 'string' && value.startsWith('ship-') ? 'other-' + value : value
+  }))
+  for (const key of tables) {
+    for (const item of extra[key].filter(row => row.id.startsWith('other-ship-'))) {
+      if (item.path) item.path = 'other/' + item.path
+      latest[key].push(item)
+    }
+  }
+  latest.senses.push({ ...extra.senses[1], primary: false })
+  latest.spellingPolicies.push(extra.spellingPolicies[1])
+  latest.policy.senseForms.push(extra.policy.senseForms[1])
+  latest.examples[0].lookups[1].senseId = 's04'
+  assert.deepEqual(validateContentPackage(install(latest)).errors, [])
+
+  const snapshot = clock().snapshot()
+  assert.deepEqual(snapshot.recaps, [SHIP])
+  assert.ok(snapshot.plans.every(p => !p.fromQuery))
+  assert.throws(() => clock().expose('wrong', 'other-ship-b05-q0'), /not eligible/)
+  assert.equal(open().getInstance('a').queryOrders, undefined)
+  assert.equal(open().getInstance('a').queries[0].pending, true)
 })
