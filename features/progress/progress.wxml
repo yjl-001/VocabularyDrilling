@@ -1,0 +1,94 @@
+<view wx:if="{{error}}" class="empty">
+  <text>暂时无法读取学习进度</text>
+  <button class="action" bindtap="onShow">重新读取</button>
+</view>
+
+<view wx:elif="{{detail}}" class="details">
+  <view class="row top">
+    <button class="action back" bindtap="closeWords">‹ 返回进度</button>
+    <text>共 {{detail.total}} 词</text>
+  </view>
+  <view class="heading">{{detail.label}}</view>
+  <text class="note">以下为各主要义目前的验证进度。</text>
+  <text wx:if="{{!detail.total}}" class="empty">暂无符合条件的词条</text>
+  <scroll-view wx:else class="words" scroll-y scroll-top="{{0}}" scroll-into-view="{{'start' + detail.page}}">
+    <view id="{{'start' + detail.page}}"></view>
+    <view wx:for="{{detail.rows}}" wx:key="id" class="entry">
+      <view class="word">{{item.lemma}}</view>
+      <view wx:for="{{item.senses}}" wx:for-item="sense" wx:key="id" class="sense">
+        <text class="definition">{{sense.definition}}</text>
+        <view class="stage">{{sense.stage}} · {{sense.score}} 分</view>
+        <view>Meaning {{sense.meaning}}/1 · Usage {{sense.usage}}/1</view>
+        <view>Sound & Form {{sense.sound}}</view>
+        <text class="time" wx:for="{{sense.times}}" wx:key="*this">{{item}}</text>
+      </view>
+    </view>
+  </scroll-view>
+  <view wx:if="{{detail.pages > 1}}" class="row pager">
+    <button class="action" disabled="{{!detail.page}}" data-step="-1" bindtap="turnPage">上一页</button>
+    <text>{{detail.page + 1}} / {{detail.pages}}</text>
+    <button class="action" disabled="{{detail.page + 1 >= detail.pages}}" data-step="1" bindtap="turnPage">下一页</button>
+  </view>
+</view>
+
+<view wx:elif="{{summary}}" class="overview">
+  <view class="row top">
+    <text>当前已掌握</text>
+    <view class="books">
+      <text wx:for="{{summary.books}}" wx:key="id" wx:if="{{item.selected}}">{{item.name}}</text>
+    </view>
+  </view>
+  <button class="hero" data-key="mastered" bindtap="showWords">
+    <text class="big">{{summary.mastered}}</text> / {{summary.total}} 词 <text class="arrow">›</text>
+  </button>
+  <view class="track"><view style="width:{{summary.coverage}}%"></view></view>
+  <view class="row secondary">
+    <button wx:for="{{summary.secondary}}" wx:key="key" data-key="{{item.key}}" bindtap="showWords">
+      {{item.label}} <text>{{item.count}}</text>
+    </button>
+  </view>
+
+  <view class="row section">
+    <text class="heading">掌握趋势</text>
+    <view class="legend"><text>当前</text><text>历史累计</text></view>
+  </view>
+  <view class="row chart">
+    <button wx:for="{{summary.days}}" wx:key="start" class="day {{period.index === index ? 'chosen' : ''}}"
+      data-index="{{index}}" bindtap="selectDay">
+      <view class="value">{{item.mastered}}</view>
+      <view class="bar">
+        <view class="peak" style="height:{{item.peak}}%"></view>
+        <view class="current" style="height:{{item.bar}}%"></view>
+      </view>
+      <view>{{index === 6 ? '今天' : item.label}}</view>
+    </button>
+  </view>
+  <view class="row period">
+    <button class="reset" data-index="-1" bindtap="selectDay">{{period.label}} {{period.index >= 0 ? '×' : ''}}</button>
+    <button class="added" data-key="added" bindtap="showWords">新增掌握 <text>{{period.added}}</text> ›</button>
+    <button class="regained" data-key="regained" bindtap="showWords">重新掌握 <text>{{period.regained}}</text> ›</button>
+  </view>
+  <view wx:if="{{period.index >= 0}}" class="note">截至当日，历史累计掌握 {{period.historical}} 词。</view>
+
+  <view class="row section">
+    <text class="heading">学习明细</text>
+    <text class="note">点按数字查看词条</text>
+  </view>
+  <view class="metrics">
+    <button wx:for="{{summary.metrics}}" wx:key="key" class="metric {{item.key}}" data-key="{{item.key}}" bindtap="showWords">
+      <view>{{item.label}}</view>
+      <view class="figure">{{item.count}}<text class="arrow">›</text></view>
+    </button>
+  </view>
+  <view class="note">各项可重叠。免拼义不计入音形达标。今日到期按本地日期统计。</view>
+
+  <view class="row section">
+    <text class="heading">分词表进度</text>
+    <text class="note">已掌握 / 纳入词数</text>
+  </view>
+  <button wx:for="{{summary.books}}" wx:key="id" class="row book" data-key="{{item.key}}" bindtap="showWords">
+    <view>{{item.name}} <text class="note" wx:if="{{!item.selected}}">未选中</text></view>
+    <view>{{item.mastered}} / {{item.total}} <text class="arrow">›</text></view>
+  </button>
+  <view class="note">总计只看选中词表，重叠词只算一次。全部主要义达标才算掌握。近七天内，每个词在新增和重新掌握中各最多计一次。</view>
+</view>
