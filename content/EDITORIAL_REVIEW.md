@@ -1,25 +1,40 @@
 # 样本内容复核记录
 
-状态：首轮内部检查。此文件记录待确认问题；自用时可边使用边修正，如准备公开发布则应安排独立内容复核。
+2026-12-23 · Codex 逐题预检，待人工复核。三个版本各自保留身份。下列核对不改变已发布的素材、旧答案或当前运行版本，也不授予学习证据。
 
-## 优先核对的词卡
+| 版本 | 用途 | 复核范围 |
+| --- | --- | --- |
+| [sample-2026-10-11-v1](../lib/legacySample.js) | A04 迁移夹具 | 原 24 题的句子、选项、答案序号及词义身份仍可复现，旧中文题只回放原作答。 |
+| [english-choice-v1](englishSample.js) | D01 当前练习 | 24 个英文练习沿用原语境，首组改为英文理解，第二组改为选词补句。见下表。 |
+| [english-six-draft-v2](b06/README.md) | B06 六题型小包 | 另编 21 个题目，逐题检查见[新卡记录](b06/README.md#逐卡预检)。未切换运行内容。 |
 
-| 词义 | 当前文案 | 需要核对 | 建议改法 |
-| --- | --- | --- | --- |
-| `ambiguous` 首次出现 | `The sign was ambiguous, so drivers turned both ways.` | “drivers turned both ways” 的场景略含混，可能让用户先纠结句子本身。 | `The sign was ambiguous, so some drivers turned left and others turned right.` |
-| `alleviate` 再次出现 | `New buses may alleviate traffic in the city.` | `alleviate traffic` 搭配略生硬，更明确的对象是拥堵。 | `New buses may alleviate traffic congestion in the city.` 同时补齐新增非目标词的点词释义。 |
-| `feasible` 首次出现 | `The plan looked feasible with only three steps.` | “只有三步”侧重简单，未必足以说明现实条件下可行。 | `The plan looked feasible because we had enough time and money.` |
+## 上次三个优先问题
 
-## 独立复核要点
+- `ambiguous-1 → r07` 已把 “drivers turned both ways” 改成 “some drivers turned left and others turned right”。左右分流对应两种读法。
+- `alleviate-2 → u10` 已将 “alleviate traffic” 改为 “alleviate traffic congestion”。增加的 congestion 在[点词表](englishGlosses.js)中可查。
+- `feasible-1 → r04` 已将 “with only three steps” 换成 “because we had enough time and money”。时间和经费解释可行性。
 
-逐张检查全部 24 张卡，而不只检查上表：
+以上都是 D01 已有的文案修订。另有 `ambiguous-2 → u07` 将前后分句分开成句。原题保留初版文字和答案，禁止用修订句覆盖迁移夹具。
 
-1. 例句在自然英语中是否成立，且只指向当前目标词义。
-2. 除目标词外的生词是否过多；点词释义是否贴合本句且不会泄露答案。
-3. 四个选项是否只有一个清晰正确答案；英文近义词是否在该语境中成立。
-4. 中文释义、英文选项、解释与例句是否一致。
-5. 对每张卡标记“通过 / 修改后复核 / 移除”，记录修改者和日期。若准备公开发布，再由第二位内容编辑复核。
+## 旧样本与当前练习逐题对照
 
-## 个人使用记录建议
+以下缩写分别指同词条原卡的 `-1` 和 `-2`，箭头后是当前英文题号与正确选项。逐项核对语义、英文选项和场景线索，所有行均待内容编辑确认。复核第二组时同时看补句提示，仅凭挖空句有时还存在别的合理选词。
 
-自己刷到不自然或有歧义的卡时，记下卡片 ID、问题和建议改法；优先修会影响猜义的句子和选项。无需安排多人试刷，也不从少量作答的正确率推断学习效果。
+| 原词条 | -1 对应的理解题 | -2 对应的应用题 |
+| --- | --- | --- |
+| durable | r01 · B，多年穿同一双靴子支持耐穿。 | u01 · C，连续多年装重书强调耐用，提示应保留包仍完好。 |
+| subtle | r02 · D，语气只略有改变，排除明显或响亮。 | u02 · A，barely 限定淡淡的味道，单看柠檬也可能联想到酸苦。 |
+| scarce | r03 · C，旱季后水量不足，区别于水质。 | u03 · B，很少雇主招人指向工作机会少。 |
+| feasible | r04 · A，时间和经费均够，仍需核对 possible 与 practical 的难度。 | u04 · D，能挤出十分钟支持繁忙日也能散步。 |
+| reluctant | r05 · D，离开暖屋去淋雨，区分不情愿与无法移动。 | u05 · C，长时间停顿和想拒绝的提示相互支持。 |
+| coherent | r06 · B，故事容易理解，核对 logical 是否足以表达前后连贯。 | u06 · D，论点前后相接，区别于论证强弱。 |
+| ambiguous | r07 · B，见上方修订，标牌有两种读法。 | u07 · A，不知道对方是否同意，排除确定答复。 |
+| sustain | r08 · C，雨水维持作物生长，support 对应生命需要。 | u08 · D，捐款维持图书馆开放。 |
+| deteriorate | r09 · A，失修让桥况变差。 | u09 · B，越来越虚弱指向健康状况恶化。 |
+| alleviate | r10 · D，休息后头疼减轻，ease 与 increase 方向相反。 | u10 · C，见上方搭配修订，车少和排队短限定方向。 |
+| inevitable | r11 · C，seemed 表示当时判断，避免把乌云当作必然降雨的事实。 | u11 · A，屋顶年久失修，提示强调无法避免。 |
+| concise | r12 · A，brief 侧重短，主旨完整补足表达清楚。 | u12 · B，阅读快与内容要点齐全一起支持简明。 |
+
+## 人工签核
+
+按[来源记录](SOURCES.md)对照具体版本复核每张卡。记录版本、题号、复核人、日期、逐项意见与通过、修改后复核或移除的决定。例句自然度、线索可猜性、其他生词量、点词不泄题、选项唯一、拼块、双速听音、图意及使用权均按适用范围确认。审核中发现的问题回到对应版本处理，不从本表推断已经通过。
