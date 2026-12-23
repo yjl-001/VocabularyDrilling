@@ -230,8 +230,7 @@ for (const [index, missing] of [[0, 'intro context'], [2, 'usage'], [5, 'second 
   })
 }
 
-test('four remaining contexts do not certify exhaustion if the release still declares a fifth', () => {
-  const { install, tap, clock, target } = setup()
+function fifthContext(index) {
   const deck = clonedSource(0)
   const example = deck.examples.find(item => item.id === 'ship-b05-e2')
   const extra = {
@@ -247,17 +246,89 @@ test('four remaining contexts do not certify exhaustion if the release still dec
     deck.audio.push({ ...clip, id, exampleId: extra.id, sentence: extra.text, path: id + '.mp3' })
   }
   deck.cards.push({
-    ...deck.cards.find(c => c.id === 'ship-b05-q2'), id: 'extra-card',
+    ...deck.cards.find(c => c.id === 'ship-b05-q' + index), id: 'extra-card',
     contextId: extra.contextId, exampleIds: [extra.id]
   })
-  assert.deepEqual(validateContentPackage(install(deck)).errors, [])
+  assert.deepEqual(validateContentPackage(deck).errors, [])
+  return deck
+}
+
+test('four remaining contexts do not certify exhaustion if the release still declares a fifth', () => {
+  const { install, tap, clock, target } = setup()
+  const deck = install(fifthContext(2))
   tap('a')
   assert.equal(target(), undefined)
   assert.deepEqual(clock().snapshot().recaps, [{ ...SHIP, gloss: deck.examples[0].lookups[1].gloss }])
 })
 
+function answerShip({ target, clock, open, submit, gap, advance }, deck, cardId, id, options) {
+  const plan = target(options)
+  const card = deck.cards.find(c => c.id === cardId)
+  clock(options).expose(id, card.id, card.candidates || [])
+  if (card.candidates) {
+    open().audio(id, { playbackId: 'play', kind: 'sentence', exampleId: card.exampleIds[0], played: true })
+    const blockIds = ['sh', 'ip'].map(text => card.candidates.find(b => b.text === text).id)
+    open().submit(id, { blockIds, correct: true })
+  } else submit(id)
+  clock(options).completeRevisit(plan, id)
+  gap()
+  advance(DAY)
+}
+
+for (const before of [true, false]) {
+  test('two distinct meanings permit ' + (before ? 'new practice' : 'mastered review') + ' without the clone', () => {
+    const context = setup()
+    const { install, tap, clock, target } = context
+    const deck = install(fifthContext(0))
+    const all = { bookIds: ['cet6', 'ielts'] }
+    if (before) {
+      tap('before')
+      assert.deepEqual(clock().snapshot().recaps, [])
+      assert.equal(target().lookupPriority, 1)
+    }
+    for (const suffix of ['1', 'extra-card', '2', '6', '5']) {
+      const cardId = suffix === 'extra-card' ? suffix : 'ship-b05-q' + suffix
+      answerShip(context, deck, cardId, 'answer-' + suffix, before ? OPTIONS : all)
+    }
+    const due = target(all).dueAt
+    const { mastery, pool } = clock().snapshot()
+    assert.deepEqual(mastery.masteredSenseIds, ['s03'])
+    assert.equal(mastery.senses.find(s => s.senseId === 's03').meaning.instanceId, 'answer-extra-card')
+    if (before) assert.equal(target().lookupPriority, 0)
+    else assert.equal(target(), undefined)
+    tap('after')
+    assert.deepEqual(clock().snapshot().recaps, [])
+    assert.deepEqual(clock().snapshot().pool.combined, pool.combined)
+    for (const options of [OPTIONS, all]) {
+      const plan = target(options)
+      assert.equal(plan.revisit.kind, 'review')
+      assert.equal(plan.lookupPriority, 1)
+      assert.equal(plan.fromQuery, true)
+      assert.equal(plan.dueAt, due)
+      assert.ok(plan.cards.some(card => card.cardId === 'ship-b05-q6' && card.reason === 'review'))
+      assert.throws(() => clock(options).expose('clone', 'ship-b05-q0'), /not eligible/)
+    }
+  })
+}
+
+test('skipped meaning exposures cannot replace a proof when a clone prevents retries', () => {
+  const { install, tap, clock, open, target, gap } = setup()
+  const deck = install(fifthContext(0))
+  for (const id of ['ship-b05-q1', 'extra-card']) {
+    clock({ bookIds: ['ielts'] }).expose(id, id)
+    open().skip(id)
+    gap()
+  }
+  tap('after')
+  assert.deepEqual(clock().snapshot().recaps, [{ ...SHIP, gloss: deck.examples[0].lookups[1].gloss }])
+  assert.equal(open().getInstance('after').queries[0].pending, true)
+  assert.equal(target(), undefined)
+  assert.equal(clock().snapshot().mastery.senses.find(s => s.senseId === 's03').meaning, null)
+})
+
 test('a mapped request survives a gloss edit and a temporarily unavailable clock without recycling its sentence', () => {
-  const { install, tap, clock, target, open, submit, gap, advance } = setup()
+  const context = setup()
+  const { install, tap, clock, target, open, submit, gap } = context
   install(pack())
   tap('a')
   const revised = install(clonedSource(0, true))
@@ -295,18 +366,7 @@ test('a mapped request survives a gloss edit and a temporarily unavailable clock
   // The other example in the blocked card's context is still reachable.
   // Only the fresh answer, never the cloned sentence, can prove meaning.
   for (const suffix of ['0-alt', '2', '6', '5']) {
-    const plan = target()
-    const card = revised.cards.find(c => c.id === 'ship-b05-q' + suffix)
-    const id = 'verify-' + suffix
-    clock().expose(id, card.id, card.candidates || [])
-    if (card.candidates) {
-      open().audio(id, { playbackId: 'play', kind: 'sentence', exampleId: card.exampleIds[0], played: true })
-      const blockIds = ['sh', 'ip'].map(text => card.candidates.find(b => b.text === text).id)
-      open().submit(id, { blockIds, correct: true })
-    } else submit(id)
-    clock().completeRevisit(plan, id)
-    gap()
-    advance(DAY)
+    answerShip(context, revised, 'ship-b05-q' + suffix, 'verify-' + suffix)
   }
   assert.deepEqual(target().missing, [])
   assert.equal(target().lookupPriority, 0)
@@ -352,23 +412,12 @@ test('newly bound taps use the exposure counter even after interrupted writes an
 })
 
 test('a mastered outside lookup only increases review priority and preserves the scheduled due date', () => {
-  const { install, tap, clock, target, open, gap, advance, submit } = setup()
+  const context = setup()
+  const { install, tap, clock, target } = context
   const current = install(pack())
   const all = { bookIds: ['cet6', 'ielts'] }
   for (const index of [0, 1, 2, 6, 5]) {
-    const id = 'p' + index
-    const cardId = 'ship-b05-q' + index
-    const card = current.cards.find(c => c.id === cardId)
-    const blocks = card.candidates || []
-    clock(all).expose(id, cardId, blocks)
-    if (!blocks.length) submit(id)
-    else {
-      open().audio(id, { playbackId: 'play', kind: 'sentence', exampleId: card.exampleIds[0], played: true })
-      const blockIds = ['sh', 'ip'].map(text => blocks.find(b => b.text === text).id)
-      open().submit(id, { blockIds, correct: true })
-    }
-    gap()
-    if (index === 6) advance(DAY)
+    answerShip(context, current, 'ship-b05-q' + index, 'p' + index, all)
   }
   const due = target(all).dueAt
   const before = clock().snapshot()
@@ -512,4 +561,58 @@ test('conflicting approved upgrades are detected before exposure, independently 
   assert.throws(() => clock().expose('wrong', 'other-ship-b05-q0'), /not eligible/)
   assert.equal(open().getInstance('a').queryOrders, undefined)
   assert.equal(open().getInstance('a').queries[0].pending, true)
+})
+
+test('B04 inventory makes empty and single-book releases selectable without adding members', () => {
+  const { open } = setup()
+  const { sample } = require('../content/englishSample')
+  const inventory = require('../docs/B04/freeze.json')
+  const both = ['cet6', 'ielts']
+  const snapshot = (content, bookIds, data = inventory) =>
+    createRevisitClock(open(), content, { inventory: data, bookIds }).snapshot()
+  assert.throws(() => createRevisitClock(open(), sample, OPTIONS).snapshot(), /Unknown book/)
+  for (const ids of [both, ['cet6'], ['ielts']]) {
+    const empty = snapshot(sample, ids)
+    assert.deepEqual(empty.plans, [])
+    assert.deepEqual(empty.pool.memberships, [])
+    assert.deepEqual(empty.pool.combined, { total: 0, mastered: 0 })
+    assert.deepEqual(empty.pool.perBook.map(b => b.total), [0, 0])
+  }
+  assert.deepEqual(sample.books, [])
+  const single = makePackage()
+  single.books = [inventory.books[0]]
+  assert.equal(snapshot(single, both).pool.combined.total, 1)
+  assert.equal(snapshot(single, ['ielts']).pool.combined.total, 0)
+  assert.deepEqual(snapshot(single, both).pool.perBook.map(b => b.total), [1, 0])
+  assert.equal(single.books.length, 1)
+  for (const ids of [[], ['cet6', 'cet6'], ['other'], null]) {
+    assert.throws(() => snapshot(single, ids), /book/i)
+  }
+  assert.throws(() => snapshot(single, both, { books: single.books }), /inventory/)
+  for (const entry of [{ sourceId: 'other' }, { sourceVersion: 'other' }, { sha256: 'other' }]) {
+    assert.throws(() => snapshot({ ...single, books: [{ ...single.books[0], ...entry }] }, both), /source/)
+  }
+  for (const entry of [{ bookId: 'ielts' }, { wordId: '' }, { wordId: 'unknown' }]) {
+    const memberships = [{ ...single.memberships[0], ...entry }]
+    assert.throws(() => snapshot({ ...single, memberships }, both), /membership/)
+  }
+})
+
+test('a single active book can supply an outside lookup without enrolling it in either B04 book', () => {
+  const { install, tap, clock, target } = setup()
+  const inventory = require('../docs/B04/freeze.json')
+  const payload = pack()
+  payload.books = [inventory.books[0]]
+  payload.memberships = payload.memberships.filter(row => row.bookId === 'cet6')
+  install(payload)
+  const options = { inventory, bookIds: ['ielts', 'cet6'] }
+  const before = clock(options).snapshot().pool
+  tap('outside')
+  const plan = target(options)
+  assert.equal(plan.fromBook, false)
+  assert.equal(plan.lookupPriority, 1)
+  const { pool } = clock(options).snapshot()
+  assert.deepEqual(pool.memberships, before.memberships)
+  assert.deepEqual(pool.combined, { total: 1, mastered: 0 })
+  assert.deepEqual(pool.perBook.map(b => b.total), [1, 0])
 })
