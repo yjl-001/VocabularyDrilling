@@ -55,7 +55,7 @@ function device(root) {
   const requests = []
   const storage = new Map()
   const files = {
-    readFileSync: fs.readFileSync, copyFileSync: fs.copyFileSync, unlinkSync: fs.unlinkSync,
+    readFileSync: fs.readFileSync, copyFileSync: fs.copyFileSync, unlinkSync: fs.unlinkSync, renameSync: fs.renameSync,
     getFileInfo({ filePath, digestAlgorithm, success, fail }) {
       assert.equal(digestAlgorithm, 'sha256')
       if (!fs.existsSync(filePath)) return fail(new Error('cache miss'))
@@ -246,7 +246,8 @@ test('lost and corrupt media retry independently, quota and torn copies return o
     const temporary = await image()
     assert.equal(temporary.cached, false)
     assert.deepEqual(fs.readFileSync(temporary.path), good)
-    assert.equal(fs.existsSync(path), false)
+    assert.notDeepEqual(fs.readFileSync(path), good)
+    assert.equal(fs.existsSync(path + '.pending'), false)
   }
   files.copyFileSync = fs.copyFileSync
   assert.deepEqual(await image(), { path, cached: true })
@@ -281,4 +282,47 @@ test('the same asset ID follows its own content version across replacement, rest
   assert.equal(open().rollback('v1').content.contentVersion, 'v1')
   assert.deepEqual(await open().media('v2', 'audio', 's0'), second)
   assert.equal(requests.length, count)
+})
+
+test('a transient read error followed by a failed replacement never loses a good offline file', async t => {
+  const { root, build } = fixture(t)
+  const { platform, files, requests, open } = device(root)
+  const { pin, dir } = build()
+  platform.server = dir
+  const app = open()
+  await app.update(pin)
+  const get = client => client.media('v1', 'audio', 'w0')
+  const cached = await get(app)
+  const original = fs.readFileSync(cached.path)
+  const { getFileInfo, copyFileSync, renameSync } = files
+  for (const failure of ['quota', 'torn', 'rename']) {
+    let once = true
+    files.getFileInfo = options => {
+      if (options.filePath === cached.path && once) {
+        once = false
+        return options.fail(new Error('temporary read failure'))
+      }
+      getFileInfo(options)
+    }
+    files.copyFileSync = (src, dest) => {
+      if (failure === 'rename') return copyFileSync(src, dest)
+      fs.writeFileSync(dest, 'partial')
+      if (failure === 'quota') throw new Error('quota')
+    }
+    files.renameSync = () => { throw new Error('interrupted rename') }
+    platform.server = dir
+    const fallback = await get(app)
+    assert.equal(fallback.cached, false)
+    assert.deepEqual(fs.readFileSync(fallback.path), original)
+    assert.deepEqual(fs.readFileSync(cached.path), original)
+    assert.deepEqual(fs.readdirSync(root).filter(name => name.endsWith('.pending')), [])
+    const count = requests.length
+    platform.server = null
+    assert.deepEqual(await get(open()), cached)
+    assert.equal(requests.length, count)
+  }
+  Object.assign(files, { getFileInfo, copyFileSync, renameSync })
+  fs.writeFileSync(cached.path + '.pending', 'abandoned')
+  assert.deepEqual(await get(open()), cached)
+  assert.equal(fs.existsSync(cached.path + '.pending'), false)
 })
