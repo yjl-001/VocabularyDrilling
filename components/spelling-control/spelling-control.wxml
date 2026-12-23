@@ -1,0 +1,48 @@
+<view wx:if="{{sequence}}" class="spelling">
+  <block wx:if="{{!closed}}">
+    <view class="header">
+      <text class="title">Your spelling</text>
+      <button class="undo" disabled="{{!selected.length}}" data-sequence="{{sequence}}" data-action="undo" catchtap="edit">Undo</button>
+    </view>
+    <view class="assembly">
+      <text wx:if="{{!selected.length}}" class="hint">Tap the blocks below in order.</text>
+      <block wx:else>
+        <text class="word draft">{{draft}}</text>
+        <view class="row">
+          <button wx:for="{{selected}}" wx:key="id" class="tile chosen" aria-label="Remove {{item.label}}"
+            data-sequence="{{sequence}}" data-action="remove" data-id="{{item.id}}" catchtap="edit"
+            hover-class="pressed">{{item.label}}<text class="cross">×</text></button>
+        </view>
+      </block>
+    </view>
+    <view class="row pool">
+      <button wx:for="{{candidates}}" wx:key="id" class="tile candidate" disabled="{{item.used}}"
+        data-sequence="{{sequence}}" data-action="select" data-id="{{item.id}}" catchtap="edit"
+        hover-class="pressed">{{item.label}}</button>
+    </view>
+    <text wx:if="{{notice}}" class="notice">{{notice}}</text>
+    <button class="submit" disabled="{{!selected.length}}" data-sequence="{{sequence}}"
+      bindtouchstart="start" bindtouchmove="move" bindtouchcancel="cancel"
+      catchtap="submit" hover-class="pressed">Check spelling</button>
+  </block>
+  <view wx:elif="{{comparison}}" class="feedback">
+    <text class="title">{{comparison.correct ? 'Correct!' : 'Compare the underlined blocks.'}}</text>
+    <view class="comparison">
+      <view class="side selected">
+        <text class="caption">Your spelling</text>
+        <text class="word">{{comparison.selected.text}}</text>
+        <view class="row">
+          <text wx:for="{{comparison.selected.blocks}}" wx:key="index" class="part {{item.changed ? 'changed' : ''}}">{{item.label}}</text>
+        </view>
+      </view>
+      <view class="side expected">
+        <text class="caption">Correct spelling</text>
+        <text class="word">{{comparison.expected.text}}</text>
+        <view class="row">
+          <text wx:for="{{comparison.expected.blocks}}" wx:key="index" class="part {{item.changed ? 'changed' : ''}}">{{item.label}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+  <text wx:else class="hint">Skipped</text>
+</view>
